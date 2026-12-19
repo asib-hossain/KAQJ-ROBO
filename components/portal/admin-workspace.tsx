@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 
@@ -69,7 +71,7 @@ const emptyProfile = (): Omit<Profile, "id" | "updatedAt"> => ({
 });
 
 function Icon({ name }: { name: "grid" | "cpu" | "layers" | "github" | "box" | "users" | "orders" | "plus" | "save" | "copy" | "edit" | "trash" | "arrow" | "check" | "radio" }) {
-  const paths: Record<string, React.ReactNode> = {
+  const paths: Record<string, ReactNode> = {
     grid: <><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></>,
     cpu: <><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v5m6-5v5M9 18v5m6-5v5M1 9h5m-5 6h5m12-6h5m-5 6h5"/></>,
     layers: <><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></>,
