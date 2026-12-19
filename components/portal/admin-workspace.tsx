@@ -44,21 +44,21 @@ const copy = {
     customers: "Customers", robots: "Robots", revenue: "Orders", active: "Active profiles",
   },
   bn: {
-    eyebrow: "ওনার কনসোল", title: "প্ল্যাটফর্ম পরিচালনা করুন।", subtitle: "এক জায়গা থেকে Robot Configuration তৈরি করুন এবং OS Release Pipeline দেখুন।",
-    back: "ওয়েবসাইট দেখুন", overview: "ওভারভিউ", profiles: "Hardware Profiles", os: "OS Management", devices: "ডিভাইস", orders: "অর্ডার",
+    eyebrow: "ওনার কনসোল", title: "প্ল্যাটফর্ম পরিচালনা করুন।", subtitle: "এক জায়গা থেকে Robot Configuration তৈরি করুন এবং OS Release Pipeline দেখুন।",
+    back: "ওয়েবসাইট দেখুন", overview: "ওভারভিউ", profiles: "Hardware Profiles", os: "OS Management", devices: "ডিভাইস", orders: "অর্ডার",
     welcome: "স্বাগতম।", note: "KAQJ ROBO পরিচালনার জন্য আপনার নিজস্ব Workspace।",
     saved: "সেভ করা Profile", board: "সমর্থিত Board", pipeline: "Release Pipeline", github: "GitHub সংযোগ",
-    connectedLater: "পরে সংযোগ করা হবে", notConnected: "সংযুক্ত নয়", view: "বিস্তারিত",
-    profileTitle: "Hardware Profile Builder", profileDesc: "প্রতিটি Robot-এর জন্য পুনরায় ব্যবহারযোগ্য Hardware Configuration তৈরি করুন।",
+    connectedLater: "পরে সংযোগ করা হবে", notConnected: "সংযুক্ত নয়", view: "বিস্তারিত",
+    profileTitle: "Hardware Profile Builder", profileDesc: "প্রতিটি Robot-এর জন্য পুনরায় ব্যবহারযোগ্য Hardware Configuration তৈরি করুন।",
     newProfile: "নতুন Profile", profileName: "Profile-এর নাম", boardLabel: "ESP32 Board", displayLabel: "Display", audioLabel: "Audio Output",
     touch: "TTP223 Touch Sensor", imu: "MPU6050 IMU", mic: "Microphone", features: "OS Features", pins: "GPIO Pin Mapping / নোট",
     pinsHint: "উদাহরণ: OLED SDA=4, SCL=5; Touch=2; IMU একই I2C Bus ব্যবহার করবে।", save: "Profile Save করুন", cancel: "বাতিল", savedList: "সেভ করা Configuration",
     noProfiles: "এখনো কোনো Profile নেই", noProfilesText: "প্রথম Hardware Profile তৈরি করুন। এই Preview-এর জন্য এটি এই Browser-এ সেভ হবে।",
-    load: "Load", edit: "Edit", duplicate: "Duplicate", delete: "Delete", loaded: "Builder-এ Load হয়েছে", local: "Local Preview Storage",
+    load: "Load", edit: "Edit", duplicate: "Duplicate", delete: "Delete", loaded: "Builder-এ Load হয়েছে", local: "Local Preview Storage",
     builder: "Hardware Configure করুন", releaseTitle: "OS ও Firmware", releaseDesc: "OS-এর মূল Source Code GitHub-এ থাকবে। পরে এই Panel অনুমোদিত Release ও Build Information দেখাবে।",
     repo: "OS Repository", branch: "Branch", latest: "সর্বশেষ Release", workflow: "Build Workflow", waiting: "Integration বাকি",
-    c3: "ESP32-C3", s3: "ESP32-S3", sh: "1.3” SH1106 · 128×64", ssd: "0.96” SSD1306 · 128×64", none: "কোনো Display নির্বাচন করা হয়নি",
-    speaker: "Speaker", buzzer: "Buzzer", noAudio: "Audio Hardware নেই", saveNotice: "এই Browser Preview-তে Profile সেভ হয়েছে। Database Sync এখনো যুক্ত হয়নি।",
+    c3: "ESP32-C3", s3: "ESP32-S3", sh: "1.3” SH1106 · 128×64", ssd: "0.96” SSD1306 · 128×64", none: "কোনো Display নির্বাচন করা হয়নি",
+    speaker: "Speaker", buzzer: "Buzzer", noAudio: "Audio Hardware নেই", saveNotice: "এই Browser Preview-তে Profile সেভ হয়েছে। Database Sync এখনো যুক্ত হয়নি।",
     adminOnly: "শুধু Owner-এর জন্য", adminText: "Authentication ও Server-side Admin Authorization পরবর্তী ধাপে যুক্ত হবে।",
     customers: "কাস্টমার", robots: "রোবট", revenue: "অর্ডার", active: "Active Profile",
   },
@@ -67,7 +67,7 @@ const copy = {
 const emptyProfile = (): Omit<Profile, "id" | "updatedAt"> => ({
   name: "", board: "ESP32-C3", display: "1.3-inch SH1106", audio: "Speaker",
   touch: true, imu: false, microphone: false,
-  features: ["Face Engine", "Clock", "Touch Navigation"], pins: "OLED SDA=4, SCL=5\\nTouch=2",
+  features: ["Face Engine", "Clock", "Touch Navigation"], pins: "OLED SDA=4, SCL=5\nTouch=2",
 });
 
 function Icon({ name }: { name: "grid" | "cpu" | "layers" | "github" | "box" | "users" | "orders" | "plus" | "save" | "copy" | "edit" | "trash" | "arrow" | "check" | "radio" }) {
@@ -147,7 +147,7 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
   }
 
   function duplicateProfile(profile: Profile) {
-    setProfiles((items) => [{ ...profile, id: crypto.randomUUID(), name: \`\${profile.name} Copy\`, updatedAt: new Date().toISOString() }, ...items]);
+    setProfiles((items) => [{ ...profile, id: crypto.randomUUID(), name: `${profile.name} Copy`, updatedAt: new Date().toISOString() }, ...items]);
     setNotice(t.saveNotice);
   }
 
@@ -164,14 +164,14 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
       <div className="mx-auto max-w-[1440px]">
         <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
           <div><p className="mb-2 text-[10px] font-semibold tracking-[.25em] text-neutral-500">{t.eyebrow}</p><h1 className="font-display text-3xl font-semibold tracking-tight sm:text-4xl">{t.title}</h1><p className="mt-2 max-w-2xl text-sm text-neutral-500 dark:text-neutral-400">{t.subtitle}</p></div>
-          <Link href={\`/\${locale}\`} className="rounded-full border border-neutral-200 px-4 py-2.5 text-sm hover:bg-neutral-100 dark:border-neutral-800 dark:hover:bg-neutral-900">{t.back}</Link>
+          <Link href={`/${locale}`} className="rounded-full border border-neutral-200 px-4 py-2.5 text-sm hover:bg-neutral-100 dark:border-neutral-800 dark:hover:bg-neutral-900">{t.back}</Link>
         </div>
 
         <div className="grid gap-5 lg:grid-cols-[245px_1fr]">
           <aside className="h-fit rounded-3xl border border-neutral-200 bg-white p-3 dark:border-neutral-800 dark:bg-neutral-900/60">
             <div className="flex items-center gap-3 px-3 py-4"><div className="grid size-10 place-items-center rounded-2xl bg-neutral-950 text-white dark:bg-white dark:text-neutral-950"><Icon name="cpu"/></div><div><p className="text-sm font-semibold">KAQJ ROBO</p><p className="text-xs text-neutral-500">{t.adminOnly}</p></div></div>
             <div className="my-2 h-px bg-neutral-100 dark:bg-neutral-800"/>
-            <nav className="grid gap-1">{nav.map((item) => <button key={item.id} onClick={() => setActive(item.id)} className={\`flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition \${active === item.id ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950" : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"}\`}><Icon name={item.icon}/>{item.label}</button>)}</nav>
+            <nav className="grid gap-1">{nav.map((item) => <button key={item.id} onClick={() => setActive(item.id)} className={`flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition ${active === item.id ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950" : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"}`}><Icon name={item.icon}/>{item.label}</button>)}</nav>
             <div className="mt-6 rounded-2xl bg-neutral-50 p-4 dark:bg-neutral-800/60"><p className="text-xs font-semibold">{t.adminOnly}</p><p className="mt-1 text-xs leading-5 text-neutral-500">{t.adminText}</p></div>
           </aside>
 

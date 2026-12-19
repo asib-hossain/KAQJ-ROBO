@@ -36,18 +36,18 @@ const copy = {
   bn: {
     eyebrow: "কাস্টমার স্পেস",
     title: "আপনার রোবট,",
-    titleAccent: "এক জায়গায়।",
+    titleAccent: "এক জায়গায়।",
     subtitle: "কন্ট্রোল ও সেটিংস ব্যবহার করতে আপনার KAQJ রোবটটি অ্যাকাউন্টে যুক্ত করুন।",
     robots: "আমার রোবট",
     add: "রোবট যুক্ত করুন",
-    empty: "এখনো কোনো রোবট যুক্ত হয়নি",
+    empty: "এখনো কোনো রোবট যুক্ত হয়নি",
     emptyText: "KAQJ রোবট Pair করলে সেটি এখানে দেখা যাবে।",
     connect: "Pairing শুরু করুন",
     overview: "ওভারভিউ",
     controls: "রোবট কন্ট্রোল",
     settings: "ডিভাইস সেটিংস",
-    firmware: "ফার্মওয়্যার",
-    status: "সংযুক্ত নয়",
+    firmware: "ফার্মওয়্যার",
+    status: "সংযুক্ত নয়",
     statusText: "লাইভ Status দেখতে একটি রোবট Pair করুন।",
     quick: "দ্রুত অ্যাকশন",
     face: "Face ও Emotion",
@@ -94,7 +94,7 @@ export function CustomerDashboard({ locale }: { locale: Locale }) {
             <h1 className="font-display text-3xl font-semibold tracking-tight sm:text-5xl">{t.title} <span className="text-neutral-400">{t.titleAccent}</span></h1>
             <p className="mt-3 max-w-xl text-sm leading-6 text-neutral-500 dark:text-neutral-400">{t.subtitle}</p>
           </div>
-          <Link href={\`/\${locale}\`} className="rounded-full border border-neutral-200 px-4 py-2.5 text-sm transition hover:bg-neutral-100 dark:border-neutral-800 dark:hover:bg-neutral-900">{t.back}</Link>
+          <Link href={`/${locale}`} className="rounded-full border border-neutral-200 px-4 py-2.5 text-sm transition hover:bg-neutral-100 dark:border-neutral-800 dark:hover:bg-neutral-900">{t.back}</Link>
         </div>
 
         <div className="grid gap-5 lg:grid-cols-[230px_1fr]">
@@ -105,7 +105,7 @@ export function CustomerDashboard({ locale }: { locale: Locale }) {
             </div>
             <div className="my-2 h-px bg-neutral-100 dark:bg-neutral-800"/>
             <nav className="grid gap-1">
-              {nav.map((item) => <button key={item.id} onClick={() => setActive(item.id)} className={\`flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition \${active === item.id ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950" : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"}\`}><Icon name={item.icon}/>{item.label}</button>)}
+              {nav.map((item) => <button key={item.id} onClick={() => setActive(item.id)} className={`flex items-center gap-3 rounded-xl px-3 py-3 text-left text-sm transition ${active === item.id ? "bg-neutral-950 text-white dark:bg-white dark:text-neutral-950" : "text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 dark:hover:bg-neutral-800 dark:hover:text-white"}`}><Icon name={item.icon}/>{item.label}</button>)}
             </nav>
             <div className="mt-6 rounded-2xl bg-neutral-50 p-4 dark:bg-neutral-800/60">
               <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-neutral-500"><Icon name="spark"/> {t.preview}</div>
