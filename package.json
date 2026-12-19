@@ -10,7 +10,8 @@
     "start": "next start",
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "db:ping": "node scripts/db-ping.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
