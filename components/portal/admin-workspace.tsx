@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 
 type Locale = "bn" | "en";
@@ -111,8 +111,6 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
   useEffect(() => {
     if (hydrated) window.localStorage.setItem(STORAGE_KEY, JSON.stringify(profiles));
   }, [profiles, hydrated]);
-
-  const enabledCount = useMemo(() => profiles.length, [profiles]);
 
   function update<K extends keyof typeof form>(key: K, value: (typeof form)[K]) {
     setForm((current) => ({ ...current, [key]: value }));
