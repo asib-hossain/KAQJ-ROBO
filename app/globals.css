@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+/* Class-based dark mode (Dark/Light Mode requirement). */
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  /* D2: Outfit (display) + Inter (body) for English.
+     D3: Mina for Bengali. All self-hosted via next/font. */
+  --font-sans: var(--font-inter), var(--font-mina), ui-sans-serif, system-ui,
+    sans-serif;
+  --font-display: var(--font-outfit), var(--font-inter), var(--font-mina),
+    ui-sans-serif, sans-serif;
+}
+
+/* Bengali pages: Mina-first chain (Mina covers Bengali + Latin). */
+html[lang="bn"] {
+  --font-sans: var(--font-mina), var(--font-inter), ui-sans-serif, system-ui,
+    sans-serif;
+  --font-display: var(--font-mina), var(--font-outfit), ui-sans-serif,
+    sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+/*
+ * Featured gradients (D8: finalize during design review — PROVISIONAL).
+ * Only the featured zone may use gradients; everything else stays neutral
+ * black/white per the premium-minimal design direction.
+ */
+:root {
+  --gradient-featured-blue-purple: linear-gradient(120deg, #2563eb, #7c3aed);
+  --gradient-featured-violet-pink: linear-gradient(120deg, #7c3aed, #ec4899);
+  --gradient-featured-orange-red: linear-gradient(120deg, #f97316, #ef4444);
+  --gradient-featured-emerald-blue: linear-gradient(120deg, #10b981, #3b82f6);
+}
+
+::selection {
+  background-color: var(--color-neutral-900);
+  color: var(--color-neutral-50);
+}
+
+.dark ::selection {
+  background-color: var(--color-neutral-100);
+  color: var(--color-neutral-900);
+}
