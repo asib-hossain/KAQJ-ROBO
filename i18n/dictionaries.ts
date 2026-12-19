@@ -23,10 +23,41 @@ const bn = {
     ctaPrimary: "QUBI ও ERA দেখুন",
     ctaSecondary: "যোগাযোগ করুন",
   },
+  /* W2 homepage copy. Keep minimal by design: Show more. Say less. */
+  home: {
+    showcase: {
+      label: "রোবটসমূহ",
+      lines: {
+        qubi: "আমাদের প্রথম রোবট।",
+        era: "আমাদের দ্বিতীয় রোবট।",
+      },
+      priceAsk: "দাম জানতে যোগাযোগ করুন",
+      preorder: "প্রি-অর্ডার",
+      conceptNote: "কনসেপ্ট রেন্ডার · চূড়ান্ত ডিজাইন নয়",
+      altQubi: "KAQJ QUBI রোবটের কনসেপ্ট রেন্ডার",
+      altEra: "KAQJ ERA রোবটের কনসেপ্ট রেন্ডার",
+    },
+    preorder: {
+      title: "প্রি-অর্ডার আগ্রহ",
+      formName: "নাম",
+      formEmail: "ইমেইল",
+      formMessage: "বার্তা (ঐচ্ছিক)",
+      submit: "ইমেইলে পাঠান",
+      disclosure:
+        "এটি সাময়িক ব্যবস্থা: পাঠালে আপনার ইমেইল অ্যাপ আগেই লেখা বার্তা নিয়ে খুলবে। এই ওয়েবসাইটে কিছু সংরক্ষিত হয় না এবং এখনো কোনো অনলাইন অর্ডার গ্রহণ করা হয় না।",
+      opened:
+        "আপনার ইমেইল অ্যাপ খুলতে বলা হয়েছে। খুললে না, তাহলে সরাসরি লিখুন:",
+      close: "বন্ধ করুন",
+    },
+    contact: {
+      label: "যোগাযোগ",
+      line: "যেকোনো প্রশ্ন বা প্রি-অর্ডারের জন্য সরাসরি ইমেইল করুন।",
+    },
+  },
   pages: {
     robots: {
       title: "রোবটসমূহ",
-      body: "QUBI ও ERA — দুটি রোবটের পরিচিতি ও প্রি-অর্ডার তথ্য আসছে।",
+      body: "QUBI ও ERA — আমাদের প্রথম দুটি রোবট।",
     },
     technology: {
       title: "প্রযুক্তি",
@@ -78,10 +109,40 @@ const en: Dictionary = {
     ctaPrimary: "Meet QUBI & ERA",
     ctaSecondary: "Contact us",
   },
+  /* W2 homepage copy. Keep minimal by design: Show more. Say less. */
+  home: {
+    showcase: {
+      label: "Robots",
+      lines: {
+        qubi: "Our first robot.",
+        era: "Our second robot.",
+      },
+      priceAsk: "Contact us for pricing",
+      preorder: "Pre-order",
+      conceptNote: "Concept render · not the final design",
+      altQubi: "Concept render of the KAQJ QUBI robot",
+      altEra: "Concept render of the KAQJ ERA robot",
+    },
+    preorder: {
+      title: "Pre-order interest",
+      formName: "Name",
+      formEmail: "Email",
+      formMessage: "Message (optional)",
+      submit: "Send via email",
+      disclosure:
+        "This is a temporary flow: submitting opens your email app with a prefilled message. Nothing is stored on this website and no online orders are taken yet.",
+      opened: "Your email app should have opened. If it did not, write to us directly:",
+      close: "Close",
+    },
+    contact: {
+      label: "Contact",
+      line: "For any question or pre-order, email us directly.",
+    },
+  },
   pages: {
     robots: {
       title: "Robots",
-      body: "Introducing QUBI and ERA — details and pre-order information are coming.",
+      body: "QUBI and ERA — our first two robots.",
     },
     technology: {
       title: "Technology",
