@@ -5,6 +5,12 @@
 /.next/
 /out/
 
+# W2 concept renders — committed as assets/images/*.webp.b64 and decoded
+# into public/robots/ by scripts/decode-images.mjs (predev / prebuild).
+# A real product photo placed here manually always wins.
+/public/robots/*.jpg
+/public/robots/*.webp
+
 # production
 /build
 
