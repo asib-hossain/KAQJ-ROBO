@@ -24,11 +24,19 @@ import {
  * - Security notes:
  *   - `users.role` is constrained by a database CHECK: public registration code
  *     must only ever create `customer` rows; `owner` rows are provisioned
- *     out-of-band by the Owner.
- *   - `users.password_hash` must only ever receive a proper hash from the auth
- *     milestone — never plaintext.
- *   - Customer records are never looked up by phone number; `phone` is plain
- *     contact metadata (no unique constraint on purpose).
+ *     out-of-band by the Owner. Better Auth's admin plugin is configured with
+ *     `defaultRole: "customer"` so provider-created rows satisfy the CHECK.
+ *   - `users.password_hash` stays reserved-but-unused: Better Auth keeps
+ *     credential hashes in the `accounts.password` column (M1 decision D6).
+ *     The column is never written by this codebase and must never receive
+ *     plaintext.
+ *   - `phone` is normalized (M1) and carries a UNIQUE index, per the Owner's
+ *     2026-12-20 authorization (Section 3: "Phone number must be unique").
+ *     This revises the earlier "non-unique on purpose" stance; the enumeration
+ *     trade-off is documented in docs/AUTH-M1.md and the PR description.
+ *   - Better Auth core tables (`sessions`, `accounts`, `verifications`) and the
+ *     rate-limit table (`rate_limits`) are additive; nothing existing is
+ *     dropped, retyped or renamed.
  */
 
 const createdAtColumn = () =>
@@ -57,11 +65,24 @@ export const users = sqliteTable(
       .notNull()
       .default("customer"),
     passwordHash: text("password_hash"),
+
+    /* M1 additive columns (Better Auth core user model). */
+    emailVerified: integer("email_verified", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    image: text("image"),
+
+    /* M1 additive columns (Better Auth admin plugin, decision D5). */
+    banned: integer("banned", { mode: "boolean" }).notNull().default(false),
+    banReason: text("ban_reason"),
+    banExpires: integer("ban_expires", { mode: "timestamp" }),
+
     createdAt: createdAtColumn(),
     updatedAt: updatedAtColumn(),
   },
   (table) => [
     uniqueIndex("users_email_unique").on(table.email),
+    uniqueIndex("users_phone_unique").on(table.phone),
     index("users_role_idx").on(table.role),
     check(
       "users_role_check",
@@ -268,9 +289,106 @@ export const siteSettings = sqliteTable("site_settings", {
   updatedAt: updatedAtColumn(),
 });
 
+/**
+ * M1 — Better Auth server-side session store. Revoking a session (logout,
+ * ban, password reset) deletes the row, so the cookie value alone can never
+ * resurrect a terminated session.
+ */
+export const sessions = sqliteTable(
+  "sessions",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    token: text("token").notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    /* Admin plugin (D5): set when the owner impersonates a customer. */
+    impersonatedBy: text("impersonated_by"),
+    createdAt: createdAtColumn(),
+    updatedAt: updatedAtColumn(),
+  },
+  (table) => [
+    uniqueIndex("sessions_token_unique").on(table.token),
+    index("sessions_user_idx").on(table.userId),
+  ],
+);
+
+/**
+ * M1 — one row per authentication method per user. `providerId` is
+ * "credential" (holds the scrypt password hash) or "google" (holds OAuth
+ * tokens). `users.password_hash` is deliberately NOT used for this.
+ */
+export const accounts = sqliteTable(
+  "accounts",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: integer("access_token_expires_at", {
+      mode: "timestamp",
+    }),
+    refreshTokenExpiresAt: integer("refresh_token_expires_at", {
+      mode: "timestamp",
+    }),
+    scope: text("scope"),
+    password: text("password"),
+    createdAt: createdAtColumn(),
+    updatedAt: updatedAtColumn(),
+  },
+  (table) => [index("accounts_user_idx").on(table.userId)],
+);
+
+/**
+ * M1 — single-use tokens for email verification, email change and password
+ * reset. `value` holds a hashed token; rows are consumed on use and expire.
+ */
+export const verifications = sqliteTable(
+  "verifications",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+    createdAt: createdAtColumn(),
+    updatedAt: updatedAtColumn(),
+  },
+  (table) => [index("verifications_identifier_idx").on(table.identifier)],
+);
+
+/**
+ * M1 — database-backed rate limiting so limits survive Vercel's
+ * multi-instance serverless runtime (per-process memory would not).
+ * `lastRequest` is a unix epoch in milliseconds (provider convention).
+ */
+export const rateLimits = sqliteTable("rate_limits", {
+  id: text("id")
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  key: text("key").notNull().unique(),
+  count: integer("count").notNull(),
+  lastRequest: integer("last_request").notNull(),
+});
+
 export const usersRelations = relations(users, ({ many }) => ({
   orders: many(orders),
   robotPairings: many(robotPairings),
+  sessions: many(sessions),
+  accounts: many(accounts),
 }));
 
 export const robotsRelations = relations(robots, ({ many }) => ({
@@ -319,6 +437,20 @@ export const deviceStatusRelations = relations(deviceStatus, ({ one }) => ({
   }),
 }));
 
+export const sessionsRelations = relations(sessions, ({ one }) => ({
+  user: one(users, {
+    fields: [sessions.userId],
+    references: [users.id],
+  }),
+}));
+
+export const accountsRelations = relations(accounts, ({ one }) => ({
+  user: one(users, {
+    fields: [accounts.userId],
+    references: [users.id],
+  }),
+}));
+
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Robot = typeof robots.$inferSelect;
@@ -337,3 +469,9 @@ export type DeviceStatus = typeof deviceStatus.$inferSelect;
 export type NewDeviceStatus = typeof deviceStatus.$inferInsert;
 export type SiteSetting = typeof siteSettings.$inferSelect;
 export type NewSiteSetting = typeof siteSettings.$inferInsert;
+export type Session = typeof sessions.$inferSelect;
+export type NewSession = typeof sessions.$inferInsert;
+export type Account = typeof accounts.$inferSelect;
+export type NewAccount = typeof accounts.$inferInsert;
+export type Verification = typeof verifications.$inferSelect;
+export type NewVerification = typeof verifications.$inferInsert;

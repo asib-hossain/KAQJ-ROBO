@@ -24,7 +24,18 @@ npm install
 npm run dev     # http://localhost:3000 (root serves Bengali; /bn and /en routes)
 npm run build   # production build
 npm run lint
+npm test        # unit + integration tests (scratch database, no network)
 ```
+
+## Authentication (M1)
+
+Customer accounts are powered by Better Auth over the existing Turso/Drizzle
+stack: email/password registration with required email verification (Brevo
+delivery), optional Google login in production, server-side sessions
+(seven days, revocable), a fail-closed owner guard on admin surfaces and an
+out-of-band owner provisioning script. See **[docs/AUTH-M1.md](docs/AUTH-M1.md)**
+for environment variables, Google OAuth/Brevo setup, the owner promotion
+procedure and the M2+ roadmap.
 
 ## Project structure
 
