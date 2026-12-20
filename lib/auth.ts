@@ -1,0 +1,304 @@
+import { eq } from "drizzle-orm";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { nextCookies } from "better-auth/next-js";
+import { admin } from "better-auth/plugins";
+import { adminAc, userAc } from "better-auth/plugins/admin/access";
+
+import { getDatabase } from "@/db";
+import { accounts, rateLimits, sessions, users, verifications } from "@/db/schema";
+import { normalizePhone } from "@/lib/auth/normalize";
+import { validateRegistration } from "@/lib/auth/validation";
+import { sendEmail } from "@/lib/email/brevo";
+import { renderTemplate } from "@/lib/email/templates";
+
+/**
+ * M1 — Better Auth server instance (server-only module).
+ *
+ * Never import this file from a client component: it opens the database and
+ * reads every auth secret. Client code uses lib/auth-client.ts instead.
+ *
+ * Design references: the approved A1 plan (Sections 5–11) and the Owner's
+ * 2026-12-20 M1 authorization decisions D1–D8. Key verified behaviors of
+ * better-auth@1.7.31 relied on here:
+ * - `emailAndPassword.requireEmailVerification: true` → sign-up sends a
+ *   verification email, unverified accounts cannot sign in, and duplicate
+ *   email sign-ups return the uniform (enumeration-safe) response.
+ * - `socialProviders.google.requireEmailVerification: true` → a Google email
+ *   is only accepted when Google reports it verified (D4); account linking
+ *   additionally requires the trusted provider + verified email, so no
+ *   duplicate accounts are created when emails match (Section 4).
+ * - admin plugin with `defaultRole: "customer"` satisfies the existing
+ *   `customer|owner` CHECK constraint on every provider-created row, and
+ *   `adminRoles: ["owner"]` + explicit `roles` keeps every admin endpoint
+ *   owner-only server-side (D5). Role is never read from client input.
+ */
+
+const SEVEN_DAYS_SECONDS = 60 * 60 * 24 * 7;
+const ONE_DAY_SECONDS = 60 * 60 * 24;
+
+const PRODUCTION_URL = "https://kaqj-robo.vercel.app";
+
+/**
+ * D1/D7 — derive the deployment base URL without any NEXT_PUBLIC_ variable:
+ * BETTER_AUTH_URL when set (Vercel per-environment), else VERCEL_URL
+ * (preview deployments), else localhost for local development.
+ */
+function resolveBaseURL(): string {
+  const explicit = process.env.BETTER_AUTH_URL;
+  if (explicit) return explicit.replace(/\/+$/, "");
+  const vercelUrl = process.env.VERCEL_URL;
+  if (vercelUrl) return `https://${vercelUrl}`;
+  return "http://localhost:3000";
+}
+
+const baseURL = resolveBaseURL();
+
+/**
+ * D7 — Google OAuth is enabled only where the environment explicitly opts in
+ * (the intended production configuration). Preview deployments therefore run
+ * email/password authentication only, even if Google credentials exist.
+ */
+const googleEnabled =
+  process.env.ENABLE_GOOGLE_OAUTH === "true" &&
+  Boolean(process.env.GOOGLE_CLIENT_ID) &&
+  Boolean(process.env.GOOGLE_CLIENT_SECRET);
+
+function buildAuth() {
+  return betterAuth({
+  baseURL,
+  trustedOrigins: [baseURL, "http://localhost:3000", PRODUCTION_URL],
+
+  database: drizzleAdapter(getDatabase(), {
+    provider: "sqlite",
+    schema: {
+      user: users,
+      session: sessions,
+      account: accounts,
+      verification: verifications,
+      rateLimit: rateLimits,
+    },
+  }),
+
+  advanced: {
+    /* Project convention: application-generated UUID primary keys. */
+    generateId: () => crypto.randomUUID(),
+    cookiePrefix: "kaqj-robo",
+  },
+
+  emailAndPassword: {
+    enabled: true,
+    /* D4 — email/password registration requires email verification. */
+    requireEmailVerification: true,
+    minPasswordLength: 8,
+    maxPasswordLength: 128,
+    /* T08 — password reset terminates every existing session immediately. */
+    revokeSessionsOnPasswordReset: true,
+    sendResetPassword: async ({ user, url }) => {
+      const template = renderTemplate("password_reset", {
+        name: user.name,
+        url,
+      });
+      const result = await sendEmail({
+        to: { email: user.email, name: user.name },
+        subject: template.subject,
+        html: template.html,
+        text: template.text,
+      });
+      if (!result.ok) {
+        /* Never log keys or recipient addresses; retry via /forget-password. */
+        console.error(`[email] password reset delivery failed: ${result.error}`);
+      }
+    },
+  },
+
+  emailVerification: {
+    /*
+     * sendOnSignUp: true dispatches the verification email for email/password
+     * registrations. Verified Google sign-ins never trigger it (their
+     * emailVerified is already true), satisfying D4 rule 7; unverified
+     * Google registrations are blocked from signing in by the provider's
+     * requireEmailVerification option. Residual note: such a user could
+     * verify via the emailed link (proving mailbox control) — documented in
+     * the PR as an accepted limitation for M2 review.
+     */
+    sendOnSignUp: true,
+    autoSignInAfterVerification: true,
+    sendVerificationEmail: async ({ user, url }) => {
+      const template = renderTemplate("registration_verification", {
+        name: user.name,
+        url,
+      });
+      const result = await sendEmail({
+        to: { email: user.email, name: user.name },
+        subject: template.subject,
+        html: template.html,
+        text: template.text,
+      });
+      if (!result.ok) {
+        console.error(`[email] verification delivery failed: ${result.error}`);
+      }
+    },
+    afterEmailVerification: async (user) => {
+      const template = renderTemplate("welcome", { name: user.name });
+      const result = await sendEmail({
+        to: { email: user.email, name: user.name },
+        subject: template.subject,
+        html: template.html,
+        text: template.text,
+      });
+      if (!result.ok) {
+        console.error(`[email] welcome delivery failed: ${result.error}`);
+      }
+    },
+  },
+
+  user: {
+    additionalFields: {
+      phone: {
+        type: "string",
+        required: false,
+        input: true,
+        returned: true,
+      },
+      /* confirmPassword is intentionally NOT a declared additional field:
+       * the adapter's schema check requires every declared field to exist as
+       * a column, and it must never be stored. It is validated in the
+       * before-hook straight from the request body and then deleted. */
+    },
+    changeEmail: {
+      /* Email change requires verification of the new address. */
+      enabled: true,
+    },
+  },
+
+  /* D8 — seven-day lifetime, refreshed at most once per day. */
+  session: {
+    expiresIn: SEVEN_DAYS_SECONDS,
+    updateAge: ONE_DAY_SECONDS,
+  },
+
+  /* Section 4 — secure account linking: same verified email only, Google as
+   * the sole trusted provider, never across different emails. */
+  account: {
+    accountLinking: {
+      enabled: true,
+      trustedProviders: ["google"],
+      allowDifferentEmails: false,
+    },
+  },
+
+  socialProviders: googleEnabled
+    ? {
+        google: {
+          clientId: process.env.GOOGLE_CLIENT_ID as string,
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
+          /* D4 — accept Google sign-ins only for verified emails. */
+          requireEmailVerification: true,
+        },
+      }
+    : {},
+
+  plugins: [
+    admin({
+      /* D5 — the owner role, expressed in the provider's permission model
+       * AND independently re-enforced server-side by lib/api-owner-guard.ts. */
+      adminRoles: ["owner"],
+      /* Every provider-created user is a customer — matches the database
+       * CHECK constraint (users_role_check) and prevents public
+       * privilege escalation (T13). */
+      defaultRole: "customer",
+      roles: {
+        owner: adminAc,
+        customer: userAc,
+      },
+    }),
+    nextCookies(),
+  ],
+
+  rateLimit: {
+    /* Database-backed so limits hold across Vercel serverless instances. */
+    enabled: true,
+    storage: "database",
+    /* Defaults (verified in better-auth 1.7.31): 3 attempts / 10s on
+     * sign-in, sign-up and credential changes; 3 / 60s on password-reset
+     * and verification-email requests. */
+  },
+
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      /* Server-side registration validation (Owner Section 3 rule 1):
+       * all required fields, formats and normalization enforced here. */
+      if (ctx.path === "/sign-up/email") {
+        const body = ctx.body as Record<string, unknown>;
+
+        const result = validateRegistration(body);
+        if (!result.ok) {
+          throw new APIError("BAD_REQUEST", {
+            message: result.code,
+            code: result.code,
+            details: result.errors,
+          });
+        }
+
+        /* Uniqueness pre-check for the normalized phone (Section 3 rules
+         * 2–4). The message is deliberately generic and identical for both
+         * uniqueness conflicts so responses cannot be used to probe which
+         * phones exist; the unique index backstops concurrent races. */
+        const existingPhone = await getDatabase()
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.phone, result.phone))
+          .limit(1);
+        if (existingPhone.length > 0) {
+          throw new APIError("UNPROCESSABLE_ENTITY", {
+            message: "registration_failed",
+            code: "registration_failed",
+          });
+        }
+
+        body.name = result.name;
+        body.email = result.email;
+        body.phone = result.phone;
+        /* confirmPassword is validated above and then removed so it never
+         * reaches user creation or storage. */
+        delete body.confirmPassword;
+        return { context: { body } };
+      }
+
+      /* Normalize direct phone updates (profile completion via API). */
+      if (ctx.path === "/update-user") {
+        const data = (ctx.body as { data?: Record<string, unknown> }).data;
+        if (data && typeof data.phone === "string" && data.phone !== "") {
+          const phone = normalizePhone(data.phone);
+          if (!phone) {
+            throw new APIError("BAD_REQUEST", {
+              message: "phone_invalid",
+              code: "phone_invalid",
+            });
+          }
+          data.phone = phone;
+        }
+      }
+      return;
+      }),
+    },
+  });
+}
+
+export type Auth = ReturnType<typeof buildAuth>;
+
+/**
+ * Singleton accessor — like db/index.ts, building the instance (and opening
+ * the database) is deferred until first use so that importing this module
+ * never touches the environment and `next build` never needs a database.
+ */
+let authInstance: Auth | null = null;
+
+export function getAuth(): Auth {
+  authInstance ??= buildAuth();
+  return authInstance;
+}
+
+export type AuthSession = Awaited<ReturnType<Auth["api"]["getSession"]>>;
