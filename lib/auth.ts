@@ -172,20 +172,40 @@ function buildAuth() {
      * registrations. Verified Google sign-ins never trigger it (their
      * emailVerified is already true), satisfying D4 rule 7; unverified
      * Google registrations are blocked from signing in by the provider's
-     * requireEmailVerification option. Residual note: such a user could
-     * verify via the emailed link (proving mailbox control) — documented in
-     * the PR as an accepted limitation for M2 review.
+     * requireEmailVerification option.
      */
     sendOnSignUp: true,
+    /*
+     * OTP-only policy (Owner, 2026-12-21): a user who registered but never
+     * entered the code must be able to come back later and log in with the
+     * correct email + password WITHOUT getting dashboard access — and that
+     * attempt must deliver a fresh code. better-auth@1.7.31 implements
+     * exactly this via `sendOnSignIn` (verified in dist/api/routes/
+     * sign-in.mjs and typed in @better-auth/core): the core sign-in route
+     * validates the password FIRST, then — only for an unverified account —
+     * calls this same sendVerificationEmail callback (fresh code issued,
+     * OTP-only email sent) and rejects the sign-in with FORBIDDEN
+     * EMAIL_NOT_VERIFIED before any session is created. Repeated attempts
+     * are bounded by the sign-in endpoint's database-backed 3-per-10s rate
+     * limit, and every code issue invalidates the previous one.
+     */
+    sendOnSignIn: true,
     autoSignInAfterVerification: true,
     sendVerificationEmail: async ({ user, url, token }) => {
       /* Registration verification and email-change verification share this
-       * callback; the token payload decides which template renders. The
-       * registration email carries BOTH the single-use link and a freshly
-       * issued 6-digit code; the code is bound to this user's email by the
-       * plugin's identifier (`email-verification-otp-<email>`), so it can
-       * never verify a different account. The plaintext code exists only in
-       * this email — storage keeps the HMAC-peppered hash, logs nothing. */
+       * callback; the token payload decides which template renders.
+       *
+       * OTP-only policy: the REGISTRATION email deliberately never renders
+       * `url` — better-auth@1.7.31 signs the link token as an in-memory JWT
+       * (createEmailVerificationToken persists nothing), so once the URL is
+       * not rendered the link path is fully disabled: no token is ever
+       * delivered, stored or logged, and the 6-digit code on
+       * /{locale}/verify-email is the only verification path. The code is
+       * bound to this user's email by the plugin's identifier
+       * (`email-verification-otp-<email>`), so it can never verify a
+       * different account; the plaintext exists only inside this email —
+       * storage keeps the HMAC-peppered hash, logs nothing. The email-change
+       * flow keeps its delivered link (unrelated flow, unchanged). */
       const isEmailChange = isEmailChangeToken(token);
       let code: string | undefined;
       if (!isEmailChange) {
@@ -195,11 +215,7 @@ function buildAuth() {
       }
       const template = renderTemplate(
         isEmailChange ? "email_change_verification" : "registration_verification",
-        {
-          name: user.name,
-          url,
-          code,
-        },
+        isEmailChange ? { name: user.name, url } : { name: user.name, code },
       );
       const result = await sendEmail({
         to: { email: user.email, name: user.name },
@@ -293,8 +309,9 @@ function buildAuth() {
         customer: userAc,
       },
     }),
-    /* 6-digit email verification code (link + code in one email, same
-     * verified state). The plugin stores codes in the EXISTING
+    /* 6-digit email verification code — the ONLY verification path for
+     * email/password accounts (OTP-only policy: the emailed link is
+     * temporarily disabled). The plugin stores codes in the EXISTING
      * `verifications` table — no new table, no migration. Security posture
      * (verified against better-auth@1.7.31 source):
      * - codes come from crypto.getRandomValues with rejection sampling
@@ -303,24 +320,36 @@ function buildAuth() {
      *   plaintext, never logged, never in a URL (POST body only);
      * - verification is atomic (consume-then-compare) with constant-time
      *   comparison; 3 failed entries lock the code (TOO_MANY_ATTEMPTS);
-     * - expiry matches the link (3600s); resending deletes the previous
-     *   code row before issuing the new one;
+     * - expiry is 3600s (60 minutes); resending deletes the previous code
+     *   row before issuing the new one;
      * - endpoint rate limits: 3 requests / 60s on verify and on OTP sends
      *   (database storage, shared with the other auth endpoints);
      * - `overrideDefaultEmailVerification` and `sendVerificationOnSignUp`
-     *   stay OFF: the link email keeps flowing, the code is issued inside
-     *   our existing sendVerificationEmail callback. */
+     *   stay OFF: the registration email is rendered by our existing
+     *   sendVerificationEmail callback (code only), while the verification
+     *   page's RESEND uses this plugin's own send endpoint below. */
     emailOTP({
       otpLength: 6,
       expiresIn: VERIFICATION_EXPIRES_IN_SECONDS,
       allowedAttempts: CODE_ALLOWED_ATTEMPTS,
       storeOTP: { hash: hashEmailOtp },
-      /* Required plugin option. Used only when something calls the plugin's
-       * own send endpoint directly (the UI resends through the core
-       * /send-verification-email endpoint so the email keeps link + code). */
+      /* Required plugin option — now load-bearing: the verification page's
+       * resend button calls /email-otp/send-verification-otp, which issues a
+       * fresh code (invalidating the previous one) and renders it through
+       * this callback. The plugin boundary only passes the email, so the
+       * display name is resolved read-only from the users table for the
+       * personal greeting. */
       sendVerificationOTP: async ({ email, otp, type }) => {
-        if (type !== "email-verification") return; /* not used in this app */
-        const template = renderTemplate("verification_code", { name: "", code: otp });
+        if (type !== "email-verification") return; /* other types not used in this app */
+        const [row] = await getDatabase()
+          .select({ name: users.name })
+          .from(users)
+          .where(eq(users.email, email.toLowerCase()))
+          .limit(1);
+        const template = renderTemplate("verification_code", {
+          name: row?.name ?? "",
+          code: otp,
+        });
         const result = await sendEmail({
           to: { email },
           subject: template.subject,
