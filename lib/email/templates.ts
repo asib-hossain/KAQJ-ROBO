@@ -203,7 +203,7 @@ export function emailChangeEmail(variables: TemplateVariables): {
   const url = variables.url as string;
   return layout(
     "Confirm your new email · নতুন ইমেইল নিশ্চিত করুন",
-    `${bnGreeting(variables.name)} আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন নিশ্চিত করতে নিচের লিঙ্কটি ব্যবহার করুন। লিঙ্কটি একবারই ব্যবহারযোগ্য।`,
+    `${bnGreeting(variables.name)} আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন নিশ্চিত করতে নিচের লিঙ্কটি ব্যবহার করুন। লিঙ্কটি একবার ব্যবহারযোগ্য।`,
     `${enGreeting(variables.name)} use the link below to confirm your new email address. The link is single-use.`,
     "Confirm email · ইমেইল নিশ্চিত করুন",
     url,
