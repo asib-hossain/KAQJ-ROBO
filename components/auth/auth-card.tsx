@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 
 import type { Dictionary } from "@/i18n/dictionaries";
+import { BrandName } from "@/components/brand-name";
 
 /**
  * M1 — shared shell for auth pages. Minimal, consistent with the existing
@@ -16,7 +17,8 @@ export function AuthCard({
   locale,
 }: {
   title: string;
-  subtitle: string;
+  /** String or `withBrand(...)` output so inline brand mentions get the Mina wordmark. */
+  subtitle: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   locale: string;
@@ -26,7 +28,7 @@ export function AuthCard({
       <div className="mx-auto w-full max-w-md">
         <div className="rounded-3xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900/60 sm:p-8">
           <p className="mb-2 text-[11px] font-semibold tracking-[.24em] text-neutral-500">
-            KAQJ ROBO
+            <BrandName />
           </p>
           <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">
             {title}
@@ -43,7 +45,7 @@ export function AuthCard({
         </div>
         <p className="mt-4 text-center text-xs text-neutral-400">
           <Link href={`/${locale}`} className="hover:text-neutral-600 dark:hover:text-neutral-300">
-            ← KAQJ ROBO
+            ← <BrandName />
           </Link>
         </p>
       </div>

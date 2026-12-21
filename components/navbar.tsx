@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionaries";
+import { BrandName } from "@/components/brand-name";
 import { LanguageSwitcher } from "@/components/language-switcher";
 import { ThemeToggle } from "@/components/theme-toggle";
 
@@ -33,11 +34,7 @@ export function Navbar({ locale, dict }: { locale: Locale; dict: Dictionary }) {
           className="font-display text-lg tracking-tight"
           onClick={() => setOpen(false)}
         >
-          <span className="font-semibold">KAQJ</span>
-          <span className="font-light text-neutral-400 dark:text-neutral-500">
-            {" "}
-            ROBO
-          </span>
+          <BrandName variant="wordmark" />
         </Link>
 
         <div className="hidden items-center gap-8 md:flex">
