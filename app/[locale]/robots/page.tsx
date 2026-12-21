@@ -1,3 +1,4 @@
+import { BrandName } from "@/components/brand-name";
 import { RobotShowcase } from "@/components/home/robot-showcase";
 import { defaultLocale, isLocale, type Locale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
@@ -20,7 +21,7 @@ export default async function RobotsPage({
     <>
       <section className="mx-auto max-w-6xl px-6 pt-20 text-center">
         <p className="font-display text-xs font-medium uppercase tracking-[0.4em] text-neutral-400 dark:text-neutral-500">
-          KAQJ ROBO
+          <BrandName />
         </p>
         <h1 className="mt-6 font-display text-4xl font-light tracking-tight sm:text-5xl">
           {dict.pages.robots.title}

@@ -39,7 +39,7 @@ body {
 :root {
   --gradient-featured-blue-purple: linear-gradient(120deg, #2563eb, #7c3aed);
   --gradient-featured-violet-pink: linear-gradient(120deg, #7c3aed, #ec4899);
-  --gradient-featured-orange-red: linear-gradient(120deg, #f97316, #ef4344);
+  --gradient-featured-orange-red: linear-gradient(120deg, #f97316, #ef4444);
   --gradient-featured-emerald-blue: linear-gradient(120deg, #10b981, #3b82f6);
 }
 

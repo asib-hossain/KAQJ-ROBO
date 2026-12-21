@@ -1,3 +1,4 @@
+import { withBrand } from "@/components/brand-name";
 import { PagePlaceholder } from "@/components/page-placeholder";
 import { defaultLocale, isLocale, type Locale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
@@ -14,7 +15,7 @@ export default async function AboutPage({
 
   return (
     <PagePlaceholder title={dict.pages.about.title}>
-      <p>{dict.pages.about.body}</p>
+      <p>{withBrand(dict.pages.about.body)}</p>
     </PagePlaceholder>
   );
 }
