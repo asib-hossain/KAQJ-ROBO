@@ -135,6 +135,15 @@ export function authErrorKey(code: string | undefined, status: number | undefine
     case "EMAIL_NOT_VERIFIED":
     case "email_not_verified":
       return "email_not_verified";
+    case "OTP_EXPIRED":
+    case "otp_expired":
+      return "code_expired";
+    case "TOO_MANY_ATTEMPTS":
+    case "too_many_attempts":
+      return "code_locked";
+    case "INVALID_OTP":
+    case "invalid_otp":
+      return "code_invalid";
     case "registration_failed":
     case "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL":
     case "user_already_exists":

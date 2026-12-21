@@ -34,6 +34,7 @@ export function RegisterForm({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formErrorKey, setFormErrorKey] = useState<keyof Dictionary["auth"]["errors"] | null>(null);
   const [checkEmail, setCheckEmail] = useState(false);
+  const [submittedEmail, setSubmittedEmail] = useState("");
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -55,6 +56,7 @@ export function RegisterForm({
       setBusy(false);
       return;
     }
+    setSubmittedEmail(result.email);
 
     /* confirmPassword travels in the payload for server-side validation (the
      * Better Auth before-hook validates and deletes it); it is never stored.
@@ -89,7 +91,20 @@ export function RegisterForm({
   }
 
   if (checkEmail) {
-    return <FormAlert tone="info">{t.register.checkEmail}</FormAlert>;
+    /* Uniform response for new and duplicate emails; the email carried in
+     * the query is only a UX prefill for the code page — the code itself
+     * goes to the inbox owner, never into any URL. */
+    return (
+      <div className="space-y-4">
+        <FormAlert tone="info">{t.register.checkEmail}</FormAlert>
+        <a
+          href={`/${locale}/verify-email?email=${encodeURIComponent(submittedEmail)}`}
+          className="inline-flex w-full items-center justify-center rounded-full border border-neutral-300 px-5 py-3 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-100 dark:hover:bg-neutral-800"
+        >
+          {t.register.verifyWithCode}
+        </a>
+      </div>
+    );
   }
 
   return (
