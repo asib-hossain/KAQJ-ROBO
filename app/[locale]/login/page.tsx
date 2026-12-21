@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 
 import { AuthCard } from "@/components/auth/auth-card";
 import { LoginForm } from "@/components/auth/login-form";
+import { withBrand } from "@/components/brand-name";
 import { isSafeRedirectPath } from "@/lib/auth/authorize";
 import { getAuthSession, isGoogleAuthEnabled } from "@/lib/auth/session";
 import { defaultLocale, isLocale } from "@/i18n/config";
@@ -38,7 +39,7 @@ export default async function LoginPage({
   const nextPath = isSafeRedirectPath(next) ? (next as string) : undefined;
 
   return (
-    <AuthCard title={dict.auth.login.title} subtitle={dict.auth.login.subtitle} locale={locale}>
+    <AuthCard title={dict.auth.login.title} subtitle={withBrand(dict.auth.login.subtitle)} locale={locale}>
       <LoginForm locale={locale} t={dict.auth} nextPath={nextPath} googleEnabled={isGoogleAuthEnabled()} />
     </AuthCard>
   );

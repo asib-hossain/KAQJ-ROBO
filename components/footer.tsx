@@ -1,4 +1,5 @@
 import type { Dictionary } from "@/i18n/dictionaries";
+import { BrandName } from "@/components/brand-name";
 import { CONTACT_EMAIL } from "@/lib/site";
 
 /**
@@ -12,14 +13,10 @@ export function Footer({ dict }: { dict: Dictionary }) {
       <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-10 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="font-display text-sm tracking-tight">
-            <span className="font-semibold">KAQJ</span>
-            <span className="font-light text-neutral-400 dark:text-neutral-500">
-              {" "}
-              ROBO
-            </span>
+            <BrandName variant="wordmark" />
           </p>
           <p className="mt-1 text-xs text-neutral-400 dark:text-neutral-500">
-            © {year} KAQJ ROBO. {dict.footer.rights}
+            © {year} <BrandName />. {dict.footer.rights}
           </p>
         </div>
         <a

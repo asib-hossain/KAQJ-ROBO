@@ -33,6 +33,17 @@ export type EmailTemplate =
 
 const APP = "KAQJ ROBO";
 
+/**
+ * Brand rule (Owner requirement): the protected `KAQJ ROBO` name always
+ * renders with the Mina font stack — same rule as the website wordmark.
+ * Email clients that refuse web fonts fall back to Arial; the brand string
+ * itself is never altered, so plain-text parts and subjects stay exact.
+ */
+const BRAND_FONT_STYLE = "font-family:'Mina',Arial,Helvetica,sans-serif";
+
+const brandHtml = (value: string): string =>
+  value.split(APP).join(`<span style="${BRAND_FONT_STYLE}">${APP}</span>`);
+
 const esc = (value: string): string =>
   value
     .replace(/&/g, "&amp;")
@@ -86,16 +97,16 @@ function layout(
   const codeText = showCode ? `Verification code · যাচাই কোড: ${code}` : "";
 
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:24px">
-<h1 style="font-size:20px;margin:0 0 16px">${esc(APP)}</h1>
+<h1 style="font-size:20px;margin:0 0 16px">${brandHtml(esc(APP))}</h1>
 <h2 style="font-size:16px;margin:0 0 12px">${esc(title)}</h2>
 <div style="font-size:14px;line-height:1.7;color:#171717">
-<p>${bnBody}</p>
+<p>${brandHtml(bnBody)}</p>
 <hr style="border:none;border-top:1px solid #e5e5e5;margin:16px 0" />
-<p style="color:#525252">${enBody}</p>
+<p style="color:#525252">${brandHtml(enBody)}</p>
 ${codeHtml}
 ${cta}
 </div>
-<p style="font-size:11px;color:#a3a3a3;margin-top:24px">${esc(APP)} — automated message · স্বয়ংক্রিয় বার্তা</p>
+<p style="font-size:11px;color:#a3a3a3;margin-top:24px">${brandHtml(esc(APP))} — automated message · স্বয়ংক্রিয় বার্তা</p>
 </div>`;
 
   const text = [

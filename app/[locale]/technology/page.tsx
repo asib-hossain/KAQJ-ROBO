@@ -1,3 +1,4 @@
+import { withBrand } from "@/components/brand-name";
 import { PagePlaceholder } from "@/components/page-placeholder";
 import { defaultLocale, isLocale, type Locale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
@@ -14,7 +15,7 @@ export default async function TechnologyPage({
 
   return (
     <PagePlaceholder title={dict.pages.technology.title}>
-      <p>{dict.pages.technology.body}</p>
+      <p>{withBrand(dict.pages.technology.body)}</p>
     </PagePlaceholder>
   );
 }

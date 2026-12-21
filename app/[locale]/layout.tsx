@@ -7,6 +7,7 @@ import "@/app/globals.css";
 import { Footer } from "@/components/footer";
 import { Navbar } from "@/components/navbar";
 import { ThemeProvider } from "@/components/theme-provider";
+import { BRAND_NAME } from "@/lib/brand";
 import { defaultLocale, isLocale, locales, type Locale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 
@@ -45,8 +46,9 @@ export async function generateMetadata({
 
   return {
     title: {
-      default: dict.meta.title,
-      template: "%s — KAQJ ROBO",
+      // Protected brand name — identical in every locale (lib/brand.ts).
+      default: BRAND_NAME,
+      template: `%s — ${BRAND_NAME}`,
     },
     description: dict.meta.description,
   };

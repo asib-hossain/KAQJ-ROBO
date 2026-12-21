@@ -10,6 +10,13 @@
     sans-serif;
   --font-display: var(--font-outfit), var(--font-inter), var(--font-mina),
     ui-sans-serif, sans-serif;
+  /* Brand rule (Owner requirement): the protected `KAQJ ROBO` name always
+     renders Mina-first — on bn and en pages, in both themes. Only the
+     brand name uses this stack (via <BrandName> / withBrand); the rest of
+     the site keeps font-sans/font-display. No extra font loading: Mina is
+     already self-hosted once via next/font. */
+  --font-brand: var(--font-mina), var(--font-outfit), var(--font-inter),
+    ui-sans-serif, sans-serif;
 }
 
 /* Bengali pages: Mina-first chain (Mina covers Bengali + Latin). */

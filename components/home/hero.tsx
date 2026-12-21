@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import eraImage from "@/public/robots/era.webp";
 import qubiImage from "@/public/robots/qubi.webp";
+import { BrandName } from "@/components/brand-name";
 import type { Locale } from "@/i18n/config";
 import type { Dictionary } from "@/i18n/dictionaries";
 
@@ -19,7 +20,7 @@ export function Hero({ locale, dict }: { locale: Locale; dict: Dictionary }) {
     <section className="relative overflow-hidden">
       <div className="mx-auto max-w-6xl px-6 pt-20 text-center sm:pt-28">
         <p className="font-display text-xs font-medium uppercase tracking-[0.4em] text-neutral-400 dark:text-neutral-500">
-          KAQJ ROBO
+          <BrandName />
         </p>
         <h1 className="mt-6 font-display text-5xl font-light leading-[1.05] tracking-tight sm:text-6xl md:text-7xl">
           {dict.hero.title}
