@@ -5,12 +5,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 /**
  * M1 integration suite — runs the real Better Auth server API against a
  * scratch file database built from the committed migrations (never
- * production). Brevo points at fake test credentials and global fetch is
- * intercepted so email content (verification/reset links) can be captured
- * for assertions without any network access.
+ * production). The transactional email module (`@/lib/email/brevo`) is
+ * mocked in-process, so verification/reset links can be captured for
+ * assertions with no SMTP relay, no credentials and no network access.
  */
 
 import type { Auth } from "@/lib/auth";
+
+const { sendEmailMock } = vi.hoisted(() => ({ sendEmailMock: vi.fn() }));
+vi.mock("@/lib/email/brevo", () => ({ sendEmail: sendEmailMock }));
 
 let auth: Auth = null as unknown as Auth;
 let getAuth: (typeof import("@/lib/auth"))["getAuth"];
@@ -59,22 +62,15 @@ beforeEach(async () => {
   process.env.BETTER_AUTH_URL = "http://localhost:3000";
   delete process.env.ENABLE_GOOGLE_OAUTH;
   delete process.env.DATABASE_AUTH_TOKEN;
-  /* Fake provider credentials (never real, never leave this process) so the
-   * email service reaches the mocked fetch and the links get captured. */
-  process.env.BREVO_API_KEY = "test-only-fake-key";
-  process.env.BREVO_SENDER_EMAIL = "noreply@example.com";
 
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (_input: unknown, init?: RequestInit) => {
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) : {};
-      capturedEmails.push({
-        subject: String(body.subject ?? ""),
-        html: String(body.htmlContent ?? ""),
-        text: String(body.textContent ?? ""),
-      });
-      return new Response(JSON.stringify({ messageId: "captured" }), { status: 200 });
-    }),
+  /* The email module is fully mocked above: no SMTP credentials are needed
+   * and no real message can ever leave this process. Captured mails keep
+   * the template-rendered content for the link assertions below. */
+  sendEmailMock.mockImplementation(
+    async (input: { subject: string; html: string; text: string }) => {
+      capturedEmails.push({ subject: input.subject, html: input.html, text: input.text });
+      return { ok: true, messageId: "captured" };
+    },
   );
 
   ({ getAuth } = await import("@/lib/auth"));

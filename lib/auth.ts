@@ -53,6 +53,27 @@ function resolveBaseURL(): string {
   return "http://localhost:3000";
 }
 
+/**
+ * True when a Better Auth verification token belongs to the email-change
+ * flow. Better Auth 1.7.31 routes change-email verification through the
+ * same `sendVerificationEmail` callback (no requestType argument), but its
+ * token payload carries an `updateTo` claim only for that flow, so the
+ * callback can select the dedicated template. The token is decoded
+ * read-only, never logged, and Better Auth re-verifies the signature when
+ * the link is actually used — a parse failure just falls back to the
+ * registration template.
+ */
+function isEmailChangeToken(token: string): boolean {
+  try {
+    const payload = JSON.parse(
+      Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"),
+    ) as { updateTo?: unknown };
+    return typeof payload.updateTo === "string" && payload.updateTo.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 const baseURL = resolveBaseURL();
 
 /**
@@ -125,11 +146,16 @@ function buildAuth() {
      */
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
-    sendVerificationEmail: async ({ user, url }) => {
-      const template = renderTemplate("registration_verification", {
-        name: user.name,
-        url,
-      });
+    sendVerificationEmail: async ({ user, url, token }) => {
+      /* Registration verification and email-change verification share this
+       * callback; the token payload decides which template renders. */
+      const template = renderTemplate(
+        isEmailChangeToken(token) ? "email_change_verification" : "registration_verification",
+        {
+          name: user.name,
+          url,
+        },
+      );
       const result = await sendEmail({
         to: { email: user.email, name: user.name },
         subject: template.subject,

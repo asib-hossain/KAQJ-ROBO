@@ -60,6 +60,8 @@ describe("email templates", () => {
     for (const mail of [verificationEmail({ name: "x", url: "https://a/b" }), passwordResetEmail({ name: "x", url: "https://a/c" })]) {
       expect(mail.html.toLowerCase()).not.toContain("brevo");
       expect(mail.html).not.toContain("BREVO_API_KEY");
+      expect(mail.html).not.toContain("SMTP_PASSWORD");
+      expect(mail.html).not.toContain("smtp-relay.brevo.com");
     }
   });
 });

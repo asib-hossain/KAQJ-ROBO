@@ -26,11 +26,11 @@ milestones still owe".
 | Registration: name + email + phone + password + confirmation, server-validated, normalized uniqueness (Section 3) | Implemented |
 | Google first-time profile completion (mandatory phone) (Section 4) | Implemented |
 | Forgot/reset password, single-use expiring tokens, session revocation on reset (Section 5) | Implemented |
-| Brevo transactional email service + bilingual templates (D2, Section 8) | Implemented |
+| Brevo SMTP-relay transactional email service + bilingual templates (D2, Section 8) | Implemented (`nodemailer` over STARTTLS, port 587) |
 | Bilingual auth pages (`/[locale]/login`, `/register`, `/forgot-password`, `/reset-password`, `/complete-profile`) | Implemented |
 | Dashboard + admin gating (fail-closed, server-side) | Implemented |
 | Owner provisioning path (out-of-band only, D3) | Implemented (`scripts/provision-owner.mjs` + SQL alternative) |
-| Automated tests (unit + integration against scratch DB) | Implemented (66 tests) |
+| Automated tests (unit + integration against scratch DB) | Implemented (85 tests) |
 | Customer data endpoints scoped per customer (plan M4) | **Not in M1** — see below |
 | Admin workspace features, order emails wiring, email-change UI | **Not in M1** — see below |
 
@@ -49,8 +49,11 @@ locally and Vercel project environment variables per environment.
 | `BETTER_AUTH_URL` | Base URL (`http://localhost:3000`, production URL; previews can omit — `VERCEL_URL` is picked up) | per environment |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | OAuth client credentials (Section 4) | Production (+ dev client locally) |
 | `ENABLE_GOOGLE_OAUTH` | `true` only where Google login should work (D7) | Production only |
-| `BREVO_API_KEY` | Brevo SMTP API key (D2) | per environment |
-| `BREVO_SENDER_EMAIL` / `BREVO_SENDER_NAME` | Verified Brevo sender identity | per environment |
+| `SMTP_HOST` | Brevo SMTP relay host (`smtp-relay.brevo.com`) | per environment |
+| `SMTP_PORT` | Relay port — `587` with STARTTLS (465 = implicit TLS if ever needed) | per environment |
+| `SMTP_USER` | Brevo SMTP relay login (Brevo → SMTP & API → SMTP tab) | per environment |
+| `SMTP_PASSWORD` | Brevo SMTP relay key/password — server-side only, never logged | per environment |
+| `BREVO_SENDER_EMAIL` / `BREVO_SENDER_NAME` | Verified Brevo sender identity (`asib.contact.bd@gmail.com` / `KAQJ ROBO`) | per environment |
 
 Rotation notes: a leaked `BETTER_AUTH_SECRET` is rotated with the plural
 `BETTER_AUTH_SECRETS` (keeps old sessions valid). Never paste secrets into
@@ -91,11 +94,21 @@ credentials.
 
 ### 3.3 Brevo transactional email (D2)
 
-1. Brevo → SMTP & API → create an API key.
-2. Verify a sender identity (e.g. `noreply@your-domain`).
-3. Store `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME` per
-   environment. Templates are bilingual (bn first); failure to deliver never
-   reports success and is logged without keys or recipient addresses.
+The app sends transactional mail through the **Brevo SMTP relay** with
+STARTTLS on port 587 (nodemailer; TLS is mandatory — the client refuses to
+authenticate or send without the upgrade).
+
+1. Brevo → **SMTP & API** → SMTP tab: copy the relay host
+   (`smtp-relay.brevo.com`), port `587`, the SMTP **login** and the SMTP
+   **key** (password).
+2. Verify a sender identity (the project uses the owner-verified
+   `asib.contact.bd@gmail.com`).
+3. Store `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`,
+   `BREVO_SENDER_EMAIL`, `BREVO_SENDER_NAME` per environment. The login/key
+   never leave server-side environment variables and are never logged;
+   templates are bilingual (bn first); a failed delivery is returned as a
+   failure (never silent success) and is logged without keys, tokens or
+   recipient addresses.
 
 ### 3.4 Vercel environment separation (D1)
 
@@ -180,7 +193,7 @@ Sessions live in the `sessions` table. Revocation options:
 ## 6. Testing
 
 ```bash
-npm test          # 66 unit + integration tests
+npm test          # 85 unit + integration tests
 npm run build     # production build (type-checks everything)
 npm run lint      # 1 pre-existing error, tracked below
 node scripts/verify-m1-migration.mjs   # scratch migration acceptance gate
@@ -188,11 +201,11 @@ npm run db:ping   # connectivity (masks remote URLs)
 ```
 
 Integration tests run the **real** Better Auth server API against a scratch
-file database built from the committed migrations. Email delivery is
-intercepted (fake in-process credentials) so verification/reset links are
-asserted without network access. Google end-to-end (T05) and
-Preview/Production configuration (T16) require the Owner setup in Sections
-3.2–3.4 and are documented as manual steps.
+file database built from the committed migrations. The transactional email
+module is mocked in-process, so verification/reset links are asserted
+without any SMTP connection, credentials or network access. Google
+end-to-end (T05) and Preview/Production configuration (T16) require the Owner
+setup in Sections 3.2–3.4 and are documented as manual steps.
 
 **Pre-existing lint issue (not fixed, per instruction):**
 `components/portal/admin-workspace.tsx:106` —
@@ -238,3 +251,12 @@ untouched. All files added or modified by M1 lint clean.
    previews).
 5. **Session freshness** — sensitive operations use the provider's default
    fresh-session window; tightening it is a one-line change if desired.
+6. **SMTP egress on serverless** — the transport opens an outbound TCP
+   connection to `smtp-relay.brevo.com:587` from Vercel serverless functions
+   (allowed today; port 25 is the blocked one). If platform egress ever
+   changes, Brevo's HTTPS API (`api.brevo.com/v3/smtp/email` with an API
+   key) is the documented alternative transport; it is intentionally not
+   implemented until needed.
+7. **Email-change flow is API-only** — `user.changeEmail` is enabled and the
+   dedicated change-email template is sent (token-payload detection), but no
+   account-settings UI ships in M1 (planned for a later milestone).
