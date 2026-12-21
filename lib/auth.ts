@@ -1,9 +1,10 @@
 import { eq } from "drizzle-orm";
+import { createHmac } from "node:crypto";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
-import { admin } from "better-auth/plugins";
+import { admin, emailOTP } from "better-auth/plugins";
 import { adminAc, userAc } from "better-auth/plugins/admin/access";
 
 import { getDatabase } from "@/db";
@@ -37,6 +38,37 @@ import { renderTemplate } from "@/lib/email/templates";
 
 const SEVEN_DAYS_SECONDS = 60 * 60 * 24 * 7;
 const ONE_DAY_SECONDS = 60 * 60 * 24;
+
+/**
+ * Email verification policy. The 6-digit code expires together with the
+ * verification link (Better Auth's default link expiry is 3600 seconds, as
+ * verified in better-auth@1.7.31 `createEmailVerificationToken`), so both
+ * paths share one consistent window.
+ */
+const VERIFICATION_EXPIRES_IN_SECONDS = 60 * 60;
+/** Failed code entries allowed before the code is locked (brute-force bound). */
+const CODE_ALLOWED_ATTEMPTS = 3;
+/** Identifier prefix Better Auth's email-otp plugin uses in `verifications`. */
+const EMAIL_OTP_IDENTIFIER_PREFIX = "email-verification-otp-";
+
+/**
+ * Peppered hash for code storage. The email-otp plugin is configured with
+ * this function (`storeOTP`), so `verifications.value` never holds the
+ * plaintext code — only `HMAC-SHA256(server secret, context + code)`. An
+ * attacker who reads the database alone cannot brute-force a 6-digit code
+ * offline because the pepper lives only in the server environment. Codes
+ * already stored become invalid if the secret is rotated; users simply
+ * request a fresh email (no other state depends on the old value).
+ */
+async function hashEmailOtp(otp: string): Promise<string> {
+  const secret = process.env.BETTER_AUTH_SECRET;
+  if (!secret) {
+    throw new Error("BETTER_AUTH_SECRET must be set to store verification codes");
+  }
+  return createHmac("sha256", secret)
+    .update(`kaqj-robo:email-verification-otp:${otp}`)
+    .digest("base64url");
+}
 
 const PRODUCTION_URL = "https://kaqj-robo.vercel.app";
 
@@ -148,12 +180,25 @@ function buildAuth() {
     autoSignInAfterVerification: true,
     sendVerificationEmail: async ({ user, url, token }) => {
       /* Registration verification and email-change verification share this
-       * callback; the token payload decides which template renders. */
+       * callback; the token payload decides which template renders. The
+       * registration email carries BOTH the single-use link and a freshly
+       * issued 6-digit code; the code is bound to this user's email by the
+       * plugin's identifier (`email-verification-otp-<email>`), so it can
+       * never verify a different account. The plaintext code exists only in
+       * this email — storage keeps the HMAC-peppered hash, logs nothing. */
+      const isEmailChange = isEmailChangeToken(token);
+      let code: string | undefined;
+      if (!isEmailChange) {
+        code = await getAuth().api.createVerificationOTP({
+          body: { email: user.email, type: "email-verification" },
+        });
+      }
       const template = renderTemplate(
-        isEmailChangeToken(token) ? "email_change_verification" : "registration_verification",
+        isEmailChange ? "email_change_verification" : "registration_verification",
         {
           name: user.name,
           url,
+          code,
         },
       );
       const result = await sendEmail({
@@ -167,6 +212,14 @@ function buildAuth() {
       }
     },
     afterEmailVerification: async (user) => {
+      /* A successful verification through EITHER path (link or code) makes
+       * the pending 6-digit code unusable: the plugin's atomic consume
+       * already removed it on the code path, and this delete covers the
+       * link path so a stale code can never verify afterwards. */
+      await getDatabase()
+        .delete(verifications)
+        .where(eq(verifications.identifier, `${EMAIL_OTP_IDENTIFIER_PREFIX}${user.email.toLowerCase()}`));
+
       const template = renderTemplate("welcome", { name: user.name });
       const result = await sendEmail({
         to: { email: user.email, name: user.name },
@@ -238,6 +291,45 @@ function buildAuth() {
       roles: {
         owner: adminAc,
         customer: userAc,
+      },
+    }),
+    /* 6-digit email verification code (link + code in one email, same
+     * verified state). The plugin stores codes in the EXISTING
+     * `verifications` table — no new table, no migration. Security posture
+     * (verified against better-auth@1.7.31 source):
+     * - codes come from crypto.getRandomValues with rejection sampling
+     *   (defaultOTPGenerator → generateRandomString(6, "0-9"));
+     * - storage keeps only the peppered HMAC hash (storeOTP below) — never
+     *   plaintext, never logged, never in a URL (POST body only);
+     * - verification is atomic (consume-then-compare) with constant-time
+     *   comparison; 3 failed entries lock the code (TOO_MANY_ATTEMPTS);
+     * - expiry matches the link (3600s); resending deletes the previous
+     *   code row before issuing the new one;
+     * - endpoint rate limits: 3 requests / 60s on verify and on OTP sends
+     *   (database storage, shared with the other auth endpoints);
+     * - `overrideDefaultEmailVerification` and `sendVerificationOnSignUp`
+     *   stay OFF: the link email keeps flowing, the code is issued inside
+     *   our existing sendVerificationEmail callback. */
+    emailOTP({
+      otpLength: 6,
+      expiresIn: VERIFICATION_EXPIRES_IN_SECONDS,
+      allowedAttempts: CODE_ALLOWED_ATTEMPTS,
+      storeOTP: { hash: hashEmailOtp },
+      /* Required plugin option. Used only when something calls the plugin's
+       * own send endpoint directly (the UI resends through the core
+       * /send-verification-email endpoint so the email keeps link + code). */
+      sendVerificationOTP: async ({ email, otp, type }) => {
+        if (type !== "email-verification") return; /* not used in this app */
+        const template = renderTemplate("verification_code", { name: "", code: otp });
+        const result = await sendEmail({
+          to: { email },
+          subject: template.subject,
+          html: template.html,
+          text: template.text,
+        });
+        if (!result.ok) {
+          console.error(`[email] code delivery failed: ${result.error}`);
+        }
       },
     }),
     nextCookies(),
