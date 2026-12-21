@@ -27,10 +27,12 @@ milestones still owe".
 | Google first-time profile completion (mandatory phone) (Section 4) | Implemented |
 | Forgot/reset password, single-use expiring tokens, session revocation on reset (Section 5) | Implemented |
 | Brevo SMTP-relay transactional email service + bilingual templates (D2, Section 8) | Implemented (`nodemailer` over STARTTLS, port 587) |
+| Email verification: link + 6-digit code in one email, verification page (`/[locale]/verify-email`) | Implemented (better-auth `email-otp` plugin; codes stored hashed in the existing `verifications` table — no new tables) |
+| Professional bilingual greetings (`প্রিয় <name>,` / `Hello <name>,` with `প্রিয় ব্যবহারকারী,` / `Hello,` fallback) | Implemented across all templates |
 | Bilingual auth pages (`/[locale]/login`, `/register`, `/forgot-password`, `/reset-password`, `/complete-profile`) | Implemented |
 | Dashboard + admin gating (fail-closed, server-side) | Implemented |
 | Owner provisioning path (out-of-band only, D3) | Implemented (`scripts/provision-owner.mjs` + SQL alternative) |
-| Automated tests (unit + integration against scratch DB) | Implemented (85 tests) |
+| Automated tests (unit + integration against scratch DB) | Implemented (101 tests) |
 | Customer data endpoints scoped per customer (plan M4) | **Not in M1** — see below |
 | Admin workspace features, order emails wiring, email-change UI | **Not in M1** — see below |
 
@@ -193,7 +195,7 @@ Sessions live in the `sessions` table. Revocation options:
 ## 6. Testing
 
 ```bash
-npm test          # 85 unit + integration tests
+npm test          # 101 unit + integration tests
 npm run build     # production build (type-checks everything)
 npm run lint      # 1 pre-existing error, tracked below
 node scripts/verify-m1-migration.mjs   # scratch migration acceptance gate
@@ -260,3 +262,18 @@ untouched. All files added or modified by M1 lint clean.
 7. **Email-change flow is API-only** — `user.changeEmail` is enabled and the
    dedicated change-email template is sent (token-payload detection), but no
    account-settings UI ships in M1 (planned for a later milestone).
+8. **Verification-code window and rotation** — the 6-digit code expires with
+   the link (3600s; email-otp plugin `expiresIn`), so a user who misses the
+   window simply requests a new email. Codes are stored as
+   `HMAC-SHA256(BETTER_AUTH_SECRET, "kaqj-robo:email-verification-otp:" + code)`;
+   rotating the secret therefore invalidates any still-pending codes (users
+   request a fresh email — no other state depends on the old value). 3 wrong
+   entries lock a code (`TOO_MANY_ATTEMPTS`), and resend/verify endpoints
+   keep the database-backed 3-per-60s IP limits; a full resend+verify
+   brute-force budget is far below the 10^6 code space.
+9. **Code-only fallback template** — the email-otp plugin's own
+   `/email-otp/send-verification-otp` endpoint (3/60s) sends a compact
+   code-only email; the UI always resends through the core
+   `/send-verification-email` endpoint so the email keeps BOTH the link and
+   a fresh code. The fallback exists because the plugin option is required
+   and the endpoint is public (rate limited, enumeration-safe).
