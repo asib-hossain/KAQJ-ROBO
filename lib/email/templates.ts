@@ -6,6 +6,10 @@
  * carries both languages. Templates render deterministic text and never
  * include secrets, passwords or API keys (Owner requirement, Section 8).
  *
+ * Greetings are deliberately formal and neutral: "প্রিয় <name>," in the
+ * Bengali section and "Hello <name>," in the English section. When no name
+ * is available they fall back to "প্রিয় ব্যবহারকারী," / "Hello,".
+ *
  * Order templates (`orderConfirmationEmail`, `orderStatusNotificationEmail`)
  * are typed stubs reserved for a later milestone; they are intentionally not
  * wired anywhere in M1.
@@ -14,10 +18,13 @@
 export interface TemplateVariables {
   name: string;
   url?: string;
+  /** 6-digit numeric verification code rendered inside the email. */
+  code?: string;
 }
 
 export type EmailTemplate =
   | "registration_verification"
+  | "verification_code"
   | "welcome"
   | "password_reset"
   | "email_change_verification"
@@ -34,10 +41,37 @@ const esc = (value: string): string =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
-const greeting = (name: string): string =>
-  name ? esc(name) : "KAQJ ROBO";
+/** Bengali section greeting — formal "প্রিয় <name>," with a neutral fallback. */
+const bnGreeting = (name: string | undefined): string =>
+  name && name.trim() ? `প্রিয় ${esc(name.trim())},` : "প্রিয় ব্যবহারকারী,";
 
-function layout(title: string, bnBody: string, enBody: string, ctaLabel?: string, ctaUrl?: string): {
+/** English section greeting — "Hello <name>," with a neutral fallback. */
+const enGreeting = (name: string | undefined): string =>
+  name && name.trim() ? `Hello ${esc(name.trim())},` : "Hello,";
+
+/**
+ * The verification code block is rendered only for exactly six digits: the
+ * template can never display arbitrary or malformed strings in the prominent
+ * code box, and tests can locate the code through the stable data attribute.
+ */
+const isSixDigitCode = (code: string | undefined): code is string =>
+  typeof code === "string" && /^\d{6}$/.test(code);
+
+function codeBlockHtml(code: string): string {
+  return `<div style="margin:20px 0;padding:16px;background:#f5f5f5;border:1px solid #e5e5e5;border-radius:12px;text-align:center">
+<p style="margin:0 0 8px;font-size:11px;letter-spacing:.14em;color:#737373;text-transform:uppercase">Verification code · যাচাই কোড</p>
+<p style="margin:0;font-size:30px;font-weight:700;letter-spacing:.3em;font-family:'Courier New',Courier,monospace;color:#171717" data-verification-code="${esc(code)}">${esc(code)}</p>
+</div>`;
+}
+
+function layout(
+  title: string,
+  bnBody: string,
+  enBody: string,
+  ctaLabel?: string,
+  ctaUrl?: string,
+  code?: string,
+): {
   subject: string;
   html: string;
   text: string;
@@ -47,6 +81,10 @@ function layout(title: string, bnBody: string, enBody: string, ctaLabel?: string
       ? `<p style="margin:24px 0"><a href="${esc(ctaUrl)}" style="display:inline-block;padding:12px 24px;border-radius:999px;background:#171717;color:#ffffff;text-decoration:none;font-size:14px">${esc(ctaLabel)}</a></p><p style="font-size:12px;color:#737373;word-break:break-all">BN link: ${esc(ctaUrl)}</p>`
       : "";
 
+  const showCode = isSixDigitCode(code);
+  const codeHtml = showCode ? codeBlockHtml(code) : "";
+  const codeText = showCode ? `Verification code · যাচাই কোড: ${code}` : "";
+
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;padding:24px">
 <h1 style="font-size:20px;margin:0 0 16px">${esc(APP)}</h1>
 <h2 style="font-size:16px;margin:0 0 12px">${esc(title)}</h2>
@@ -54,19 +92,28 @@ function layout(title: string, bnBody: string, enBody: string, ctaLabel?: string
 <p>${bnBody}</p>
 <hr style="border:none;border-top:1px solid #e5e5e5;margin:16px 0" />
 <p style="color:#525252">${enBody}</p>
+${codeHtml}
 ${cta}
 </div>
 <p style="font-size:11px;color:#a3a3a3;margin-top:24px">${esc(APP)} — automated message · স্বয়ংক্রিয় বার্তা</p>
 </div>`;
 
-  const text = [`${APP} — ${title}`, "", bnBody.replace(/<[^>]+>/g, ""), "", enBody.replace(/<[^>]+>/g, ""), ctaUrl ? `Link: ${ctaUrl}` : ""]
+  const text = [
+    `${APP} — ${title}`,
+    "",
+    bnBody.replace(/<[^>]+>/g, ""),
+    "",
+    enBody.replace(/<[^>]+>/g, ""),
+    codeText,
+    ctaUrl ? `Link: ${ctaUrl}` : "",
+  ]
     .filter(Boolean)
     .join("\n");
 
   return { subject: `${APP} · ${title}`, html, text };
 }
 
-/** Registration email verification (also reused for email-change links). */
+/** Registration email verification — link button plus 6-digit code. */
 export function verificationEmail(variables: TemplateVariables): {
   subject: string;
   html: string;
@@ -75,10 +122,31 @@ export function verificationEmail(variables: TemplateVariables): {
   const url = variables.url as string;
   return layout(
     "Verify your email · ইমেইল যাচাই করুন",
-    `নমস্কার ${greeting(variables.name)}, নিচের লিঙ্কে ক্লিক করে আপনার ইমেইল যাচাই করুন। লিঙ্কটি একবার ব্যবহারযোগ্য এবং সীমিত সময়ের জন্য বৈধ।`,
-    `Hello ${greeting(variables.name)}, please confirm your email address using the link below. The link is single-use and expires.`,
+    `${bnGreeting(variables.name)} আপনার ${APP} অ্যাকাউন্টের ইমেইল ঠিকানা নিশ্চিত করতে নিচের বাটনে ক্লিক করুন অথবা verification code ব্যবহার করুন। কোড এবং লিঙ্ক একবারই ব্যবহারযোগ্য এবং নির্দিষ্ট সময় পর মেয়াদোত্তীর্ণ হবে।`,
+    `${enGreeting(variables.name)} Please verify your email address to activate your ${APP} account. You can click the button below or enter the verification code on the verification page. The code and link are single-use and expire after a limited time.`,
     "Verify email · ইমেইল যাচাই করুন",
     url,
+    variables.code,
+  );
+}
+
+/**
+ * Code-only fallback (sent when the email-otp plugin's resend endpoint is
+ * used directly). No user name is known on that path, so the neutral
+ * greeting fallback applies.
+ */
+export function emailCodeEmail(variables: TemplateVariables): {
+  subject: string;
+  html: string;
+  text: string;
+} {
+  return layout(
+    "Your verification code · আপনার যাচাই কোড",
+    `${bnGreeting(variables.name)} আপনার ${APP} ইমেইল যাচাইয়ের জন্য নিচের ৬ ডিজিটের কোডটি ব্যবহার করুন। কোডটি একবারই ব্যবহারযোগ্য এবং নির্দিষ্ট সময় পর মেয়াদোত্তীর্ণ হবে।`,
+    `${enGreeting(variables.name)} Use the 6-digit code below to verify your ${APP} email address. The code is single-use and expires after a limited time.`,
+    undefined,
+    undefined,
+    variables.code,
   );
 }
 
@@ -90,8 +158,8 @@ export function welcomeEmail(variables: TemplateVariables): {
 } {
   return layout(
     "Welcome · স্বাগতম",
-    `নমস্কার ${greeting(variables.name)}, আপনার অ্যাকাউন্ট যাচাই সম্পন্ন হয়েছে। KAQJ ROBO-তে আপনাকে স্বাগতম — এখন আপনি আপনার ড্যাশবোর্ড ব্যবহার করতে পারবেন।`,
-    `Hello ${greeting(variables.name)}, your account is verified. Welcome to KAQJ ROBO — you can now use your dashboard.`,
+    `${bnGreeting(variables.name)} আপনার অ্যাকাউন্ট যাচাই সম্পন্ন হয়েছে। ${APP}-তে আপনাকে স্বাগতম — এখন আপনি আপনার ড্যাশবোর্ড ব্যবহার করতে পারবেন।`,
+    `${enGreeting(variables.name)} your account is verified. Welcome to ${APP} — you can now use your dashboard.`,
   );
 }
 
@@ -104,8 +172,8 @@ export function passwordResetEmail(variables: TemplateVariables): {
   const url = variables.url as string;
   return layout(
     "Password reset · পাসওয়ার্ড রিসেট",
-    `নমস্কার ${greeting(variables.name)}, পাসওয়ার্ড রিসেট করতে নিচের লিঙ্কে ক্লিক করুন। আপনি যদি অনুরোধ না করে থাকেন, তাহলে এই ইমেইল উপেক্ষা করুন — আপনার পাসওয়ার্ড অপরিবর্তিত থাকবে।`,
-    `Hello ${greeting(variables.name)}, use the link below to reset your password. If you did not request this, ignore this email — your password stays unchanged.`,
+    `${bnGreeting(variables.name)} পাসওয়ার্ড রিসেট করতে নিচের লিঙ্কে ক্লিক করুন। আপনি যদি অনুরোধ না করে থাকেন, তাহলে এই ইমেইল উপেক্ষা করুন — আপনার পাসওয়ার্ড অপরিবর্তিত থাকবে।`,
+    `${enGreeting(variables.name)} use the link below to reset your password. If you did not request this, ignore this email — your password stays unchanged.`,
     "Reset password · পাসওয়ার্ড রিসেট",
     url,
   );
@@ -124,8 +192,8 @@ export function emailChangeEmail(variables: TemplateVariables): {
   const url = variables.url as string;
   return layout(
     "Confirm your new email · নতুন ইমেইল নিশ্চিত করুন",
-    `নমস্কার ${greeting(variables.name)}, আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন নিশ্চিত করতে নিচের লিঙ্কটি ব্যবহার করুন। লিঙ্কটি একবার ব্যবহারযোগ্য।`,
-    `Hello ${greeting(variables.name)}, use the link below to confirm your new email address. The link is single-use.`,
+    `${bnGreeting(variables.name)} আপনার অ্যাকাউন্টের ইমেইল পরিবর্তন নিশ্চিত করতে নিচের লিঙ্কটি ব্যবহার করুন। লিঙ্কটি একবার ব্যবহারযোগ্য।`,
+    `${enGreeting(variables.name)} use the link below to confirm your new email address. The link is single-use.`,
     "Confirm email · ইমেইল নিশ্চিত করুন",
     url,
   );
@@ -143,8 +211,8 @@ export function orderConfirmationEmail(variables: TemplateVariables): {
 } {
   return layout(
     "Order confirmation · অর্ডার নিশ্চিতকরণ",
-    `${greeting(variables.name)}, অর্ডার নিশ্চিতকরণ ইমেইল একটি পরবর্তী মাইলস্টোনে সক্রিয় হবে।`,
-    `Hello ${greeting(variables.name)}, order confirmation emails activate in a later milestone.`,
+    `${bnGreeting(variables.name)} অর্ডার নিশ্চিতকরণ ইমেইল একটি পরবর্তী মাইলস্টোনে সক্রিয় হবে।`,
+    `${enGreeting(variables.name)} order confirmation emails activate in a later milestone.`,
   );
 }
 
@@ -158,8 +226,8 @@ export function orderStatusNotificationEmail(variables: TemplateVariables): {
 } {
   return layout(
     "Order status update · অর্ডার স্ট্যাটাস",
-    `${greeting(variables.name)}, অর্ডার স্ট্যাটাস নোটিফিকেশন একটি পরবর্তী মাইলস্টোনে সক্রিয় হবে।`,
-    `Hello ${greeting(variables.name)}, order status notifications activate in a later milestone.`,
+    `${bnGreeting(variables.name)} অর্ডার স্ট্যাটাস নোটিফিকেশন একটি পরবর্তী মাইলস্টোনে সক্রিয় হবে।`,
+    `${enGreeting(variables.name)} order status notifications activate in a later milestone.`,
   );
 }
 
@@ -168,6 +236,7 @@ const TEMPLATE_BUILDERS: Record<
   (variables: TemplateVariables) => { subject: string; html: string; text: string }
 > = {
   registration_verification: verificationEmail,
+  verification_code: emailCodeEmail,
   welcome: welcomeEmail,
   password_reset: passwordResetEmail,
   email_change_verification: emailChangeEmail,
