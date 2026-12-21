@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { withBrand } from "@/components/brand-name";
+
 type Locale = "bn" | "en";
 
 const copy = {
@@ -94,7 +96,7 @@ export function CustomerDashboard({ locale }: { locale: Locale }) {
             <h1 className="font-display text-3xl font-semibold tracking-tight sm:text-5xl">{t.title} <span className="text-neutral-400">{t.titleAccent}</span></h1>
             <p className="mt-3 max-w-xl text-sm leading-6 text-neutral-500 dark:text-neutral-400">{t.subtitle}</p>
           </div>
-          <Link href={`/${locale}`} className="rounded-full border border-neutral-200 px-4 py-2.5 text-sm transition hover:bg-neutral-100 dark:border-neutral-800 dark:hover:bg-neutral-900">{t.back}</Link>
+          <Link href={`/${locale}`} className="rounded-full border border-neutral-200 px-4 py-2.5 text-sm transition hover:bg-neutral-100 dark:border-neutral-800 dark:hover:bg-neutral-900">{withBrand(t.back)}</Link>
         </div>
 
         <div className="grid gap-5 lg:grid-cols-[230px_1fr]">
