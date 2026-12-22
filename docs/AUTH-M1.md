@@ -27,12 +27,13 @@ milestones still owe".
 | Google first-time profile completion (mandatory phone) (Section 4) | Implemented |
 | Forgot/reset password, single-use expiring tokens, session revocation on reset (Section 5) | Implemented |
 | Brevo SMTP-relay transactional email service + bilingual templates (D2, Section 8) | Implemented (`nodemailer` over STARTTLS, port 587) |
-| Email verification: link + 6-digit code in one email, verification page (`/[locale]/verify-email`) | Implemented (better-auth `email-otp` plugin; codes stored hashed in the existing `verifications` table — no new tables) |
+| Email verification: **6-digit OTP only** (email-link verification temporarily disabled per Owner policy), verification page (`/[locale]/verify-email`) with resend cooldown | Implemented (better-auth `email-otp` plugin; codes stored hashed in the existing `verifications` table — no new tables) |
+| Registration hands off directly to the OTP page (`/register` → `/verify-email?email=…`); unverified login with the correct password delivers a fresh code, creates **no session**, and routes to the OTP page with the required bilingual notice (`emailVerification.sendOnSignIn`) | Implemented |
 | Professional bilingual greetings (`প্রিয় <name>,` / `Hello <name>,` with `প্রিয় ব্যবহারকারী,` / `Hello,` fallback) | Implemented across all templates |
 | Bilingual auth pages (`/[locale]/login`, `/register`, `/forgot-password`, `/reset-password`, `/complete-profile`) | Implemented |
 | Dashboard + admin gating (fail-closed, server-side) | Implemented |
 | Owner provisioning path (out-of-band only, D3) | Implemented (`scripts/provision-owner.mjs` + SQL alternative) |
-| Automated tests (unit + integration against scratch DB) | Implemented (101 tests) |
+| Automated tests (unit + integration against scratch DB) | Implemented (107 tests) |
 | Customer data endpoints scoped per customer (plan M4) | **Not in M1** — see below |
 | Admin workspace features, order emails wiring, email-change UI | **Not in M1** — see below |
 
@@ -128,7 +129,7 @@ authenticate or send without the upgrade).
 
 1. Register through the public form (`/en/register`) — the account is
    created with role `customer` (server hook + database CHECK constraint).
-2. Verify the email via the link Brevo delivers.
+2. Verify the email via the code we email (OTP-only policy).
 3. Promote out-of-band, from a machine holding the Turso credentials:
 
 ```bash
@@ -195,7 +196,7 @@ Sessions live in the `sessions` table. Revocation options:
 ## 6. Testing
 
 ```bash
-npm test          # 101 unit + integration tests
+npm test          # 107 unit + integration tests
 npm run build     # production build (type-checks everything)
 npm run lint      # 1 pre-existing error, tracked below
 node scripts/verify-m1-migration.mjs   # scratch migration acceptance gate
@@ -204,10 +205,12 @@ npm run db:ping   # connectivity (masks remote URLs)
 
 Integration tests run the **real** Better Auth server API against a scratch
 file database built from the committed migrations. The transactional email
-module is mocked in-process, so verification/reset links are asserted
-without any SMTP connection, credentials or network access. Google
+module is mocked in-process, so verification codes and reset links are
+asserted without any SMTP connection, credentials or network access. Google
 end-to-end (T05) and Preview/Production configuration (T16) require the Owner
-setup in Sections 3.2–3.4 and are documented as manual steps.
+setup in Sections 3.2–3.4 and are documented as manual steps; the Google
+provider configuration itself is covered by
+`tests/integration/google-oauth-config.test.ts`.
 
 **Pre-existing lint issue (not fixed, per instruction):**
 `components/portal/admin-workspace.tsx:106` —
@@ -237,11 +240,12 @@ untouched. All files added or modified by M1 lint clean.
    inherent consequence of the Owner's unique-phone requirement; wording
    never reveals *which* field collided for email (uniform response covers
    the common case).
-2. **OAuth + our verification link** — a Google account with an unverified
-   email is blocked at sign-in (provider `requireEmailVerification`), but
-   the user could request our own verification email, prove mailbox control
-   and thereby pass a later Google sign-in. Mailbox control implies the
-   same person, so the residual risk is accepted; strict Google-claim-only
+2. **OAuth + mailbox-control verification** — a Google account with an
+   unverified email is blocked at sign-in (provider
+   `requireEmailVerification`), but the user could request our own
+   verification email and prove mailbox control with the 6-digit code,
+   thereby passing a later Google sign-in. Mailbox control implies the same
+   person, so the residual risk is accepted; strict Google-claim-only
    gating would require suppressing `/send-verification-email` for
    OAuth-only accounts (candidate for M2 review).
 3. **Rate limiting on serverless** — the limiter is database-backed, so it
@@ -262,18 +266,30 @@ untouched. All files added or modified by M1 lint clean.
 7. **Email-change flow is API-only** — `user.changeEmail` is enabled and the
    dedicated change-email template is sent (token-payload detection), but no
    account-settings UI ships in M1 (planned for a later milestone).
-8. **Verification-code window and rotation** — the 6-digit code expires with
-   the link (3600s; email-otp plugin `expiresIn`), so a user who misses the
-   window simply requests a new email. Codes are stored as
+8. **Verification-code window and rotation** — the 6-digit code expires
+   after 3600s (60 minutes; email-otp plugin `expiresIn`, consistent with
+   the former link window), so a user who misses the window simply requests
+   a new email. Codes are stored as
    `HMAC-SHA256(BETTER_AUTH_SECRET, "kaqj-robo:email-verification-otp:" + code)`;
    rotating the secret therefore invalidates any still-pending codes (users
    request a fresh email — no other state depends on the old value). 3 wrong
    entries lock a code (`TOO_MANY_ATTEMPTS`), and resend/verify endpoints
    keep the database-backed 3-per-60s IP limits; a full resend+verify
-   brute-force budget is far below the 10^6 code space.
-9. **Code-only fallback template** — the email-otp plugin's own
-   `/email-otp/send-verification-otp` endpoint (3/60s) sends a compact
-   code-only email; the UI always resends through the core
-   `/send-verification-email` endpoint so the email keeps BOTH the link and
-   a fresh code. The fallback exists because the plugin option is required
-   and the endpoint is public (rate limited, enumeration-safe).
+   brute-force budget is far below the 10^6 code space. Unverified-login
+   code delivery rides the sign-in endpoint's 3-per-10s database limit, so
+   repeated login attempts cannot spam unlimited email sends.
+9. **Resend paths are all OTP-only** — the verification page resends through
+   the email-otp plugin's own `/email-otp/send-verification-otp` endpoint
+   (3/60s, fresh code invalidates the previous one, personal greeting
+   resolved from the users table); the core `/send-verification-email`
+   endpoint remains available as an alternate path and renders the same
+   code-only registration email. Neither path ever renders a link.
+10. **Email-link verification is temporarily disabled (Owner policy)** — the
+   registration email renders only the 6-digit code; better-auth signs the
+   link token as an in-memory JWT (`createEmailVerificationToken` persists
+   nothing), so with the URL unrendered no token is ever delivered, stored
+   or logged, and the core `/verify-email` token endpoint stays defensive
+   but unreachable in practice. Password-reset and email-change emails keep
+   their delivered links. Restoring the link later means rendering the URL
+   in `registration_verification` again and dropping `sendOnSignIn` — no
+   schema or plugin changes involved.
