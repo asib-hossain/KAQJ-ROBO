@@ -1,5 +1,0 @@
-import { eq } from "drizzle-orm";
-
-import { getDatabase } from "@/db";
-import { users } from "@/db/schema";
-import { getAuthSession } from "@/lib/auth/session";
