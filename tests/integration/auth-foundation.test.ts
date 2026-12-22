@@ -29,11 +29,20 @@ interface CapturedEmail {
 const capturedEmails: CapturedEmail[] = [];
 
 /* Verification tokens are JWTs carried in ?token=; reset tokens appear as a
- * /reset-password/<token> path segment. Both are extracted for assertions. */
+ * /reset-password/<token> path segment. Both are extracted for assertions.
+ * (Registration verification emails no longer carry links — the OTP-only
+ * policy renders only the 6-digit code — so token extraction remains in use
+ * for the password-reset flow below.) */
 function extractTokens(html: string): string[] {
   const query = [...html.matchAll(/token=([^&"'<> ]+)/g)].map((m) => m[1]);
   const path = [...html.matchAll(/\/reset-password\/([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
   return [...query, ...path];
+}
+
+/* The registration verification email renders the code in a stable attribute. */
+function extractCode(html: string): string {
+  const match = html.match(/data-verification-code="(\d{6})"/);
+  return match?.[1] ?? "";
 }
 
 /** Crafts a validly-signed but expired verification JWT (same HS256 scheme). */
@@ -138,7 +147,7 @@ describe("M1 authentication foundation — integration", () => {
     expect(await countRows("accounts", "provider_id = ?", ["credential"])).toBe(1);
     expect(await countRows("sessions")).toBe(0);
 
-    /* A verification email was dispatched (D4) with an expiring link. */
+    /* A verification email was dispatched (D4) carrying a 6-digit code. */
     expect(verifyEmailCount()).toBeGreaterThan(0);
   });
 
@@ -254,13 +263,15 @@ describe("M1 authentication foundation — integration", () => {
     });
   });
 
-  it("email verification with the captured token verifies the account and sends a welcome email", async () => {
+  it("email verification with the emailed 6-digit code verifies the account and sends a welcome email", async () => {
     const verificationEmail = capturedEmails.find((mail) => mail.subject.includes("Verify"));
     expect(verificationEmail).toBeDefined();
-    const tokens = extractTokens(verificationEmail?.html ?? "");
-    expect(tokens.length).toBeGreaterThan(0);
+    /* OTP-only: the email contains no verification link at all. */
+    expect(verificationEmail?.html).not.toContain("token=");
+    const code = extractCode(verificationEmail?.html ?? "");
+    expect(code).toMatch(/^\d{6}$/);
 
-    const response = await auth.api.verifyEmail({ query: { token: tokens[0] } });
+    const response = await auth.api.verifyEmailOTP({ body: { email: "alice@example.com", otp: code } });
 
     expect((response as { status?: boolean }).status).toBe(true);
     const rows = await userRows("alice@example.com");
@@ -268,22 +279,27 @@ describe("M1 authentication foundation — integration", () => {
     expect(capturedEmails.some((mail) => mail.subject.includes("Welcome"))).toBe(true);
   });
 
-  it("a reused verification link is an idempotent no-op (grants nothing new)", async () => {
+  it("a replayed verification code is rejected (idempotent, grants nothing new)", async () => {
     const verificationEmail = capturedEmails.find((mail) => mail.subject.includes("Verify"));
-    const tokens = extractTokens(verificationEmail?.html ?? "");
+    const code = extractCode(verificationEmail?.html ?? "");
     const sessionsBefore = await countRows("sessions", "user_id = (SELECT id FROM users WHERE email = 'alice@example.com')");
 
-    const response = await auth.api.verifyEmail({ query: { token: tokens[0] } });
+    await expect(
+      auth.api.verifyEmailOTP({ body: { email: "alice@example.com", otp: code } }),
+    ).rejects.toSatisfy((error: unknown): boolean => {
+      const errCode = errorCode(error);
+      const errMessage = errorMessage(error) ?? "";
+      return errCode === "INVALID_OTP" || errMessage.includes("Invalid OTP");
+    });
 
     /* The account stays verified and no additional session is created —
-     * the replayed link cannot mint a new login. */
-    expect((response as { status?: boolean }).status).toBe(true);
+     * the replayed code cannot mint a new login. */
     const sessionsAfter = await countRows("sessions", "user_id = (SELECT id FROM users WHERE email = 'alice@example.com')");
     expect(sessionsAfter).toBe(sessionsBefore);
     expect(Number((await userRows("alice@example.com"))[0].email_verified)).toBe(1);
   });
 
-  it("expired verification tokens are rejected", async () => {
+  it("expired or forged verification LINK tokens are rejected (link path disabled, endpoint stays defensive)", async () => {
     /* Carol registers but never verifies. */
     await signUp({ name: "Carol Late", email: "carol@example.com", phone: "+8801912345670", password: "passw0rd3", confirmPassword: "passw0rd3" });
     const carolRow = (
@@ -307,7 +323,8 @@ describe("M1 authentication foundation — integration", () => {
     expect(Number(rows[0].email_verified)).toBe(0);
   });
 
-  it("T04: unverified customers cannot log in", async () => {
+  it("T04: unverified customers cannot log in — the attempt delivers a fresh OTP and creates no session", async () => {
+    const emailsBefore = verifyEmailCount();
     await expect(
       auth.api.signInEmail({ body: { email: "carol@example.com", password: "passw0rd3" } }),
     ).rejects.toSatisfy((error: unknown): boolean => {
@@ -318,6 +335,12 @@ describe("M1 authentication foundation — integration", () => {
         Boolean(errorMessage(error)?.toLowerCase().includes("verif"))
       );
     });
+    /* sendOnSignIn: the blocked attempt triggered a fresh 6-digit code —
+     * and no session row exists for carol. */
+    expect(verifyEmailCount()).toBe(emailsBefore + 1);
+    expect(
+      await countRows("sessions", "user_id = (SELECT id FROM users WHERE email = 'carol@example.com')"),
+    ).toBe(0);
   });
 
   it("T04: wrong password returns the generic invalid-credentials error", async () => {
