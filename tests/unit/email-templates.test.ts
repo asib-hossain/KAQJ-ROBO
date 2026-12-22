@@ -13,7 +13,7 @@ import {
 
 describe("email templates — greetings (professional, neutral)", () => {
   it("verification email greets with প্রিয়/Hello and no longer says নমস্কার", () => {
-    const mail = verificationEmail({ name: "StarBoy", url: "https://kaqj-robo.vercel.app/api/auth/verify-email?token=abc" });
+    const mail = verificationEmail({ name: "StarBoy", code: "482917" });
     expect(mail.html).toContain("প্রিয় StarBoy,");
     expect(mail.html).toContain("Hello StarBoy,");
     expect(mail.html).not.toContain("নমস্কার");
@@ -31,7 +31,7 @@ describe("email templates — greetings (professional, neutral)", () => {
 
   it("every transactional template uses the professional greeting", () => {
     const mails = [
-      verificationEmail({ name: "A", url: "https://a/b" }),
+      verificationEmail({ name: "A", code: "123456" }),
       emailCodeEmail({ name: "A", code: "123456" }),
       welcomeEmail({ name: "A" }),
       passwordResetEmail({ name: "A", url: "https://a/c" }),
@@ -55,38 +55,48 @@ describe("email templates — greetings (professional, neutral)", () => {
 
 describe("email templates — verification code block", () => {
   it("renders the 6-digit code prominently with a stable data attribute", () => {
-    const mail = verificationEmail({
-      name: "StarBoy",
-      url: "https://kaqj-robo.vercel.app/api/auth/verify-email?token=abc",
-      code: "482917",
-    });
+    const mail = verificationEmail({ name: "StarBoy", code: "482917" });
     expect(mail.html).toContain('data-verification-code="482917"');
     expect(mail.html).toContain(">482917</p>");
     expect(mail.text).toContain("যাচাই কোড: 482917");
-    /* The link stays present next to the code — both paths in one email. */
-    expect(mail.html).toContain("/api/auth/verify-email?token=abc");
     expect(mail.subject).toContain("Verify your email");
   });
 
+  it("OTP-only policy: the registration email never contains a link or button", () => {
+    const mail = verificationEmail({ name: "StarBoy", code: "482917" });
+    /* No verification URL, no token, no anchor, no raw http(s) reference. */
+    expect(mail.html).not.toContain("/api/auth/verify-email");
+    expect(mail.html).not.toContain("token=");
+    expect(mail.html).not.toContain("href=");
+    expect(mail.html).not.toContain("http://");
+    expect(mail.html).not.toContain("https://");
+    expect(mail.text).not.toContain("token=");
+    expect(mail.text).not.toContain("Link:");
+    expect(mail.text).not.toContain("http");
+  });
+
   it("does not render a code block when no code is passed", () => {
-    const mail = verificationEmail({ name: "x", url: "https://a/b" });
+    const mail = verificationEmail({ name: "x" });
     expect(mail.html).not.toContain("data-verification-code");
   });
 
   it("renders the code block only for exactly six digits", () => {
     for (const bad of ["12345", "1234567", "48291a", "48291 7", "<img>"]) {
-      const mail = verificationEmail({ name: "x", url: "https://a/b", code: bad });
+      const mail = verificationEmail({ name: "x", code: bad });
       expect(mail.html).not.toContain("data-verification-code");
     }
   });
 
-  it("code-only fallback template carries the code and neutral greeting", () => {
-    const mail = emailCodeEmail({ name: "", code: "654321" });
-    expect(mail.subject).toContain("verification code");
-    expect(mail.html).toContain('data-verification-code="654321"');
-    expect(mail.html).toContain("প্রিয় ব্যবহারকারী,");
-    expect(mail.html).toContain("Hello,");
-    expect(mail.text).toContain("যাচাই কোড: 654321");
+  it("code-only resend template carries the code and the personal greeting", () => {
+    const personal = emailCodeEmail({ name: "Asib", code: "654321" });
+    expect(personal.subject).toContain("verification code");
+    expect(personal.html).toContain('data-verification-code="654321"');
+    expect(personal.html).toContain("প্রিয় Asib,");
+    expect(personal.html).toContain("Hello Asib,");
+    expect(personal.text).toContain("যাচাই কোড: 654321");
+    const fallback = emailCodeEmail({ name: "", code: "654321" });
+    expect(fallback.html).toContain("প্রিয় ব্যবহারকারী,");
+    expect(fallback.html).toContain("Hello,");
   });
 
   it("other templates never render a code block", () => {
@@ -101,12 +111,12 @@ describe("email templates — verification code block", () => {
 });
 
 describe("email templates — legacy assertions", () => {
-  it("verification email carries the single-use link in both languages", () => {
-    const mail = verificationEmail({ name: "Asib", url: "https://kaqj-robo.vercel.app/api/auth/verify-email?token=abc" });
+  it("verification email carries the OTP-only instructions in both languages", () => {
+    const mail = verificationEmail({ name: "Asib", code: "246810" });
     expect(mail.subject).toContain("Verify your email");
     expect(mail.subject).toContain("ইমেইল যাচাই");
-    expect(mail.html).toContain("/api/auth/verify-email?token=abc");
-    expect(mail.text).toContain("Link: https://kaqj-robo.vercel.app/api/auth/verify-email?token=abc");
+    expect(mail.html).toContain("৬ ডিজিটের কোড");
+    expect(mail.html).toContain("6-digit code");
   });
 
   it("welcome email has both languages and no links", () => {
@@ -131,14 +141,14 @@ describe("email templates — legacy assertions", () => {
   });
 
   it("renderTemplate dispatches by key", () => {
-    expect(renderTemplate("registration_verification", { name: "x", url: "https://a/b" }).html).toContain("https://a/b");
+    expect(renderTemplate("registration_verification", { name: "x", code: "135790" }).html).toContain("135790");
     expect(renderTemplate("password_reset", { name: "x", url: "https://a/c" }).html).toContain("https://a/c");
     expect(renderTemplate("verification_code", { name: "x", code: "111111" }).html).toContain("111111");
   });
 
   it("never contains credentials or the words password value", () => {
     for (const mail of [
-      verificationEmail({ name: "x", url: "https://a/b", code: "123456" }),
+      verificationEmail({ name: "x", code: "123456" }),
       emailCodeEmail({ name: "x", code: "123456" }),
       passwordResetEmail({ name: "x", url: "https://a/c" }),
     ]) {

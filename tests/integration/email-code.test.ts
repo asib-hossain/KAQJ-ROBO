@@ -124,6 +124,18 @@ async function register(email: string, phone: string): Promise<void> {
   });
 }
 
+/** Real HTTP sign-in through auth.handler — exposes status + Set-Cookie. */
+async function handlerSignIn(email: string, password: string): Promise<Response> {
+  await clearRateLimits();
+  return auth.handler(
+    new Request("http://localhost:3000/api/auth/sign-in/email", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    }),
+  );
+}
+
 /** The code row must exist, hold only the peppered hash and not be expired. */
 async function expectCodeRow(email: string, code: string): Promise<void> {
   const result = await scratch.execute({
@@ -142,21 +154,29 @@ async function expectCodeRow(email: string, code: string): Promise<void> {
 }
 
 describe("email verification code — integration", () => {
-  it("registration email carries the 6-digit code next to the link, stored as a peppered hash", async () => {
+  it("registration email carries ONLY the 6-digit code — no link, no button — stored as a peppered hash", async () => {
     await register("coded@example.com", "+8801710000001");
     const mail = latestVerificationEmail();
     expect(mail).toBeDefined();
 
     const code = extractCode(mail?.html ?? "");
     expect(code).toMatch(/^\d{6}$/);
-    /* Both verification paths live in the SAME email. */
-    expect(mail?.html).toContain("/api/auth/verify-email?token=");
+    /* OTP-only policy: the single verification path is the code. The email
+     * must NOT contain any verification URL, button or token. */
+    expect(mail?.html).not.toContain("/api/auth/verify-email");
+    expect(mail?.html).not.toContain("token=");
+    expect(mail?.html).not.toContain("href=");
+    expect(mail?.text).not.toContain("Link:");
     expect(mail?.text).toContain(`যাচাই কোড: ${code}`);
     expect(mail?.html).toContain("প্রিয় Test User,");
     expect(mail?.html).toContain("Hello Test User,");
     expect(mail?.html).not.toContain("নমস্কার");
 
     await expectCodeRow("coded@example.com", code);
+    /* No link token identifier was persisted for the registration flow. */
+    expect(
+      await countRows("verifications", "identifier = ?", ["coded@example.com"]),
+    ).toBe(0);
   });
 
   it("correct code verifies the email, activates the account, signs in and sends one welcome", async () => {
@@ -248,15 +268,24 @@ describe("email verification code — integration", () => {
     });
   });
 
-  it("resending invalidates the previous code; the new code verifies", async () => {
+  it("resending through the plugin endpoint invalidates the previous code; the new code verifies", async () => {
     await register("resend@example.com", "+8801710000006");
     const oldCode = extractCode(latestVerificationEmail()?.html ?? "");
 
-    const emailsBefore = verifyEmailCount();
-    await auth.api.sendVerificationEmail({ body: { email: "resend@example.com" } });
-    expect(verifyEmailCount()).toBe(emailsBefore + 1);
+    /* The verification page's resend calls the email-otp plugin's own
+     * endpoint: a fresh code is issued (previous row deleted) and the
+     * code-only email carries the resolved personal greeting. */
+    const emailsBefore = capturedEmails.length;
+    await auth.api.sendVerificationOTP({
+      body: { email: "resend@example.com", type: "email-verification" },
+    });
+    expect(capturedEmails.length).toBe(emailsBefore + 1);
+    const resendMail = capturedEmails[capturedEmails.length - 1];
+    expect(resendMail.subject).toContain("verification code");
+    expect(resendMail.html).toContain("প্রিয় Test User,");
+    expect(resendMail.html).not.toContain("href=");
 
-    const newCode = extractCode(latestVerificationEmail()?.html ?? "");
+    const newCode = extractCode(resendMail.html);
     expect(newCode).toMatch(/^\d{6}$/);
     expect(newCode).not.toBe(oldCode);
     /* Old code is dead immediately after resend. */
@@ -275,23 +304,24 @@ describe("email verification code — integration", () => {
     expect(Number((await userRows("resend@example.com"))[0].email_verified)).toBe(1);
   });
 
-  it("resend requests are rate limited (HTTP 429 after the third within the window)", async () => {
+  it("plugin resend requests are rate limited (HTTP 429 after the third within the window)", async () => {
     await register("resendlimit@example.com", "+8801710000007");
 
     /* IP-based rate limits run on real HTTP requests, so this drives the
-     * actual /api/auth/send-verification-email endpoint like production does. */
+     * actual /api/auth/email-otp/send-verification-otp endpoint like the UI
+     * resend button does. */
     const statuses: number[] = [];
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const response = await auth.handler(
-        new Request("http://localhost:3000/api/auth/send-verification-email", {
+        new Request("http://localhost:3000/api/auth/email-otp/send-verification-otp", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ email: "resendlimit@example.com" }),
+          body: JSON.stringify({ email: "resendlimit@example.com", type: "email-verification" }),
         }),
       );
       statuses.push(response.status);
     }
-    /* The provider default for verification-email requests: 3 per 60s. */
+    /* The plugin default for OTP sends: 3 per 60s. */
     expect(statuses).toEqual([200, 200, 200, 429]);
     expect(await countRows("rate_limits")).toBeGreaterThan(0);
   });
@@ -324,34 +354,91 @@ describe("email verification code — integration", () => {
     expect((response as { status?: boolean }).status).toBe(true);
   });
 
-  it("link verification still works and invalidates the pending code (exactly one welcome)", async () => {
-    await register("compat@example.com", "+8801710000010");
-    const mail = latestVerificationEmail();
-    const code = extractCode(mail?.html ?? "");
-    const linkToken = mail?.html.match(/token=([^&"'<> ]+)/)?.[1] ?? "";
-    expect(linkToken).toBeTruthy();
-    const welcomeBefore = welcomeCount();
+  it("the core send-verification-email endpoint is also OTP-only (no link on any verification path)", async () => {
+    await register("corepath@example.com", "+8801710000011");
 
-    /* Path 1: the emailed link (existing flow, unchanged). */
-    const response = await auth.api.verifyEmail({ query: { token: linkToken } });
+    const emailsBefore = capturedEmails.length;
+    await auth.api.sendVerificationEmail({ body: { email: "corepath@example.com" } });
+    expect(capturedEmails.length).toBe(emailsBefore + 1);
+    const mail = capturedEmails[capturedEmails.length - 1];
+    expect(mail.subject).toContain("Verify your email");
+    expect(mail.html).toContain('data-verification-code="');
+    expect(mail.html).not.toContain("token=");
+    expect(mail.html).not.toContain("href=");
+    /* The freshly issued code verifies. */
+    const code = extractCode(mail.html);
+    await clearRateLimits();
+    const response = await auth.api.verifyEmailOTP({ body: { email: "corepath@example.com", otp: code } });
     expect((response as { status?: boolean }).status).toBe(true);
-    expect(Number((await userRows("compat@example.com"))[0].email_verified)).toBe(1);
-    expect(welcomeCount()).toBe(welcomeBefore + 1);
+  });
 
-    /* The pending code was invalidated by the link path. */
+  it("an unverified login attempt with the correct password sends a fresh code, creates no session and redirects through the OTP page", async () => {
+    /* The customer registered but closed the browser before verifying. */
+    await register("returned@example.com", "+8801710000012");
+    const oldCode = extractCode(latestVerificationEmail()?.html ?? "");
+    const emailsBefore = verifyEmailCount();
+
+    const response = await handlerSignIn("returned@example.com", "passw0rd1");
+
+    /* The sign-in is rejected with FORBIDDEN EMAIL_NOT_VERIFIED... */
+    expect(response.status).toBe(403);
+    const body = (await response.json()) as { code?: string; message?: string };
+    expect(body.code ?? "").toBe("EMAIL_NOT_VERIFIED");
+    /* ...no session cookie and no session row — dashboard access is
+     * impossible server-side, not just client-side. */
+    expect(response.headers.get("set-cookie") ?? "").not.toContain("session_token=");
     expect(
-      await countRows("verifications", "identifier = ?", [otpIdentifier("compat@example.com")]),
+      await countRows("sessions", "user_id = (SELECT id FROM users WHERE email = 'returned@example.com')"),
     ).toBe(0);
 
+    /* sendOnSignIn dispatched a FRESH code by email — still OTP-only. */
+    expect(verifyEmailCount()).toBe(emailsBefore + 1);
+    const freshMail = latestVerificationEmail();
+    const newCode = extractCode(freshMail?.html ?? "");
+    expect(newCode).toMatch(/^\d{6}$/);
+    expect(newCode).not.toBe(oldCode);
+    expect(freshMail?.html).not.toContain("href=");
+
+    /* The old code was invalidated by the fresh issue; the new one verifies. */
     await clearRateLimits();
     await expect(
-      auth.api.verifyEmailOTP({ body: { email: "compat@example.com", otp: code } }),
+      auth.api.verifyEmailOTP({ body: { email: "returned@example.com", otp: oldCode } }),
     ).rejects.toSatisfy((error: unknown): boolean => {
       const errCode = errorCode(error);
       const errMessage = errorMessage(error) ?? "";
       return errCode === "INVALID_OTP" || errMessage.includes("Invalid OTP");
     });
-    /* No duplicate welcome for the stale code attempt. */
-    expect(welcomeCount()).toBe(welcomeBefore + 1);
+    await clearRateLimits();
+    const verified = await auth.api.verifyEmailOTP({ body: { email: "returned@example.com", otp: newCode } });
+    expect((verified as { status?: boolean }).status).toBe(true);
+    expect(Number((await userRows("returned@example.com"))[0].email_verified)).toBe(1);
+
+    /* The customer is never asked to register again: the same credentials
+     * now log in normally. */
+    const signIn = await auth.api.signInEmail({ body: { email: "returned@example.com", password: "passw0rd1" } });
+    expect((signIn as { token?: string }).token).toBeTruthy();
+  });
+
+  it("repeated unverified login attempts are rate limited and cannot spam unlimited email sends", async () => {
+    await register("hammer@example.com", "+8801710000013");
+    const emailsBefore = verifyEmailCount();
+
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const response = await auth.handler(
+        new Request("http://localhost:3000/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: "hammer@example.com", password: "passw0rd1" }),
+        }),
+      );
+      statuses.push(response.status);
+    }
+    /* Three unverified sign-ins pass the password check (403 each, each
+     * with one fresh code); the fourth is throttled by the built-in
+     * 3-per-10s credential rule — no fourth email. */
+    expect(statuses).toEqual([403, 403, 403, 429]);
+    expect(verifyEmailCount() - emailsBefore).toBe(3);
+    expect(await countRows("rate_limits")).toBeGreaterThan(0);
   });
 });
