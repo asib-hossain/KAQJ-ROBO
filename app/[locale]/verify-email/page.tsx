@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { VerifyEmailForm } from "@/components/auth/verify-email-form";
 import { getAuthSession } from "@/lib/auth/session";
-import { isSafeRedirectPath } from "@/lib/auth/paths";
+import { toSafeInternalDestination } from "@/lib/auth/paths";
 import { defaultLocale, isLocale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 
@@ -22,8 +22,10 @@ export const metadata: Metadata = {
  * directly at /{locale}/verify-email?email=….
  *
  * `next` carries the intended post-verification destination from the login
- * hand-off; it is validated as a same-origin path here AND re-validated in
- * the form, so it can never bounce the user off-site.
+ * hand-off; it is validated as a same-origin path AND narrowed to the
+ * allowlist of real internal destinations (lib/auth/paths.ts) here, and
+ * re-validated in the form, so it can never bounce the user off-site — a
+ * mistyped value such as `/deshboard` falls back to the default dashboard.
  */
 export default async function VerifyEmailPage({
   params,
@@ -45,7 +47,7 @@ export default async function VerifyEmailPage({
   const emailParam = query.email;
   const initialEmail = typeof emailParam === "string" ? emailParam.slice(0, 254) : "";
   const nextParam = query.next;
-  const nextPath = typeof nextParam === "string" && isSafeRedirectPath(nextParam) ? nextParam : undefined;
+  const nextPath = toSafeInternalDestination(typeof nextParam === "string" ? nextParam : undefined);
   const notice = query.reason === "unverified-login" ? ("unverified-login" as const) : null;
 
   return (
