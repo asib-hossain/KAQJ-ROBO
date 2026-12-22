@@ -9,10 +9,24 @@ import { authClient } from "@/lib/auth-client";
 import { isSafeRedirectPath } from "@/lib/auth/paths";
 import type { Dictionary } from "@/i18n/dictionaries";
 
+/** Better Auth error codes returned when sign-in is blocked for an
+ * unverified account (FORBIDDEN EMAIL_NOT_VERIFIED — no session exists). */
+const EMAIL_NOT_VERIFIED_CODES = new Set(["EMAIL_NOT_VERIFIED", "email_not_verified"]);
+
 /**
  * M1 — email/password login (plan flow F2). The `next` parameter is
  * validated server-side (same-origin path only) before being used as the
  * post-login callback; locale is carried in the path itself.
+ *
+ * OTP-only policy — unverified login (Owner requirement 3): a user who
+ * registered but never entered the code is NOT turned away with an error.
+ * better-auth's `emailVerification.sendOnSignIn` validates the password and,
+ * for an unverified account, dispatches a fresh 6-digit code server-side and
+ * rejects the sign-in with EMAIL_NOT_VERIFIED before any session is created.
+ * This form catches that exact error and routes the customer straight to the
+ * OTP verification page (email prefilled, required bilingual notice shown,
+ * intended destination carried in `next` for after the code verifies).
+ * Repeated attempts stay bounded by the server's sign-in rate limit.
  */
 export function LoginForm({
   locale,
@@ -37,13 +51,23 @@ export function LoginForm({
     setBusy(true);
     setErrorKey(null);
     const form = new FormData(event.currentTarget);
+    const email = String(form.get("email") ?? "");
     try {
       const { error } = await authClient.signIn.email({
-        email: String(form.get("email") ?? ""),
+        email,
         password: String(form.get("password") ?? ""),
         callbackURL,
       });
       if (error) {
+        /* Unverified account: the server already sent a fresh 6-digit code
+         * (password was correct); the customer continues on the code page.
+         * No session cookie exists — dashboard access stays impossible. */
+        if (EMAIL_NOT_VERIFIED_CODES.has(error.code ?? "")) {
+          const params = new URLSearchParams({ email, reason: "unverified-login" });
+          if (isSafeRedirectPath(nextPath)) params.set("next", nextPath as string);
+          router.push(`/${locale}/verify-email?${params.toString()}`);
+          return;
+        }
         setErrorKey(authErrorKey(error.code, error.status));
         return;
       }

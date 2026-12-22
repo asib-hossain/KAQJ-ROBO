@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 
 import { AuthSubmit, FormAlert, authErrorKey } from "@/components/auth/auth-card";
 import { authClient } from "@/lib/auth-client";
+import { isSafeRedirectPath } from "@/lib/auth/paths";
 import type { Dictionary } from "@/i18n/dictionaries";
 
 const CODE_LENGTH = 6;
@@ -14,26 +15,36 @@ const RESEND_COOLDOWN_SECONDS = 60;
 type ErrorKey = keyof Dictionary["auth"]["errors"];
 
 /**
- * 6-digit email verification code form. Part of the SAME Better Auth
- * verification system as the emailed link: it calls the provider's official
- * email-otp `verify-email` endpoint, so a correct code reaches the exact
- * same verified state (emailVerified=true, welcome email, auto sign-in).
+ * 6-digit email verification code form — with the OTP-only policy this is
+ * the SINGLE verification path for email/password accounts (the emailed
+ * link is temporarily disabled). It calls the provider's official email-otp
+ * `verify-email` endpoint, so a correct code reaches the exact same verified
+ * state (emailVerified=true, welcome email, auto sign-in session).
  *
- * Inputs: one box per digit, digits only, auto-advance on type, backspace
- * moves back, full paste distributes across the boxes, mobile numeric
- * keypad via inputMode. Resend posts to the core send-verification-email
- * endpoint (which re-sends the email with BOTH link and a fresh code and
- * invalidates the previous code) with a client-side cooldown mirroring the
- * server's 3-per-60s rate limit.
+ * Inputs: one box per digit, digits only, auto-focus, auto-advance on type,
+ * backspace moves back, full paste distributes across the boxes, mobile
+ * numeric keypad via inputMode. Resend uses the plugin's own
+ * /email-otp/send-verification-otp endpoint behind a client-side 60s
+ * cooldown mirroring the server's database-backed 3-per-60s limit; every
+ * resend invalidates the previous code. After a successful verification the
+ * customer is routed to the intended destination (validated server-side
+ * `nextPath` from the login hand-off, default the dashboard).
+ *
+ * `notice="unverified-login"` renders the required bilingual message for
+ * customers redirected here from a login attempt on an unverified account.
  */
 export function VerifyEmailForm({
   locale,
   t,
   initialEmail,
+  notice,
+  nextPath,
 }: {
   locale: "bn" | "en";
   t: Dictionary["auth"];
   initialEmail: string;
+  notice?: "unverified-login" | null;
+  nextPath?: string;
 }) {
   const router = useRouter();
   const [email, setEmail] = useState(initialEmail);
@@ -44,6 +55,10 @@ export function VerifyEmailForm({
   const [done, setDone] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const inputsRef = useRef<Array<HTMLInputElement | null>>([]);
+
+  /* Same-origin destination (re-validated here; the server page already
+   * applied the identical rule before passing the value down). */
+  const destination = `/${locale}${isSafeRedirectPath(nextPath) ? nextPath : "/dashboard"}`;
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -109,12 +124,13 @@ export function VerifyEmailForm({
         setBusy(false);
         return;
       }
-      /* Same verified state as the link flow; the provider has already set
-       * the session cookie (autoSignInAfterVerification). */
+      /* Same verified state as before; the provider has already set the
+       * session cookie (autoSignInAfterVerification) — dashboard access
+       * starts exactly here, never before. */
       setDone(true);
       setBusy(false);
       router.refresh();
-      setTimeout(() => router.push(`/${locale}/dashboard`), 1500);
+      setTimeout(() => router.push(destination), 1500);
     } catch {
       setErrorKey("generic");
       setBusy(false);
@@ -126,7 +142,14 @@ export function VerifyEmailForm({
     setResentNotice(null);
     if (!email.trim() || cooldown > 0) return;
     try {
-      const { error } = await authClient.sendVerificationEmail({ email: email.trim() });
+      /* The email-otp plugin's own resend endpoint: issues a fresh code
+       * (invalidating the previous one), sends the code-only email, and is
+       * rate limited 3-per-60s server-side. A non-existent email gets the
+       * same uniform success (enumeration-safe, no email). */
+      const { error } = await authClient.emailOtp.sendVerificationOtp({
+        email: email.trim(),
+        type: "email-verification",
+      });
       if (error) {
         setErrorKey(authErrorKey(error.code, error.status));
         return;
@@ -150,7 +173,7 @@ export function VerifyEmailForm({
         </FormAlert>
         <button
           type="button"
-          onClick={() => router.push(`/${locale}/dashboard`)}
+          onClick={() => router.push(destination)}
           className="inline-flex w-full items-center justify-center rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white transition hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
         >
           {t.verifyCode.goToDashboard}
@@ -161,6 +184,9 @@ export function VerifyEmailForm({
 
   return (
     <form onSubmit={onSubmit} className="space-y-4">
+      {notice === "unverified-login" ? (
+        <FormAlert tone="info">{t.verifyCode.unverifiedNotice}</FormAlert>
+      ) : null}
       <label className="block">
         <span className="mb-2 block text-xs text-neutral-500">{t.verifyCode.email}</span>
         <input
@@ -188,6 +214,7 @@ export function VerifyEmailForm({
               onKeyDown={(event) => onKeyDown(index, event)}
               onPaste={(event) => onPaste(index, event)}
               onFocus={(event) => event.currentTarget.select()}
+              autoFocus={index === 0}
               inputMode="numeric"
               autoComplete={index === 0 ? "one-time-code" : "off"}
               aria-label={`${t.verifyCode.code} (${index + 1}/${CODE_LENGTH})`}
