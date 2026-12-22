@@ -251,7 +251,7 @@ export function parseUpdatePayload(body: unknown): ValidationResult<UpdateProfil
 
   if (body.description !== undefined) {
     const parsed = validateOptionalText(body.description, "description", 500);
-    if (!description.ok) return description;
+    if (!parsed.ok) return parsed;
     update.description = parsed.value;
     hasField = true;
   }
