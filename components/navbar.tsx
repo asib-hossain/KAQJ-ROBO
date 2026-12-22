@@ -12,8 +12,15 @@ import { ThemeToggle } from "@/components/theme-toggle";
 
 /**
  * Sticky, minimal navbar: wordmark, four nav links, theme toggle,
- * language switcher and a mobile menu. No logo asset required in W1 —
- * the wordmark is typographic.
+ * language switcher, auth entry points (Log in link + Register pill) and a
+ * mobile menu. No logo asset required in W1 — the wordmark is typographic.
+ *
+ * Auth entries (Owner request): on desktop they sit in the action area right
+ * after the LanguageSwitcher — a quiet text link and a filled pill built from
+ * the existing neutral tokens (same family as the hero CTAs, scaled down).
+ * On mobile they are hidden from the action area (`hidden md:inline-flex`)
+ * and repeated inside the existing hamburger menu, so the responsive
+ * behaviour of the navbar is unchanged.
  */
 export function Navbar({ locale, dict }: { locale: Locale; dict: Dictionary }) {
   const [open, setOpen] = useState(false);
@@ -56,6 +63,18 @@ export function Navbar({ locale, dict }: { locale: Locale; dict: Dictionary }) {
         <div className="flex items-center gap-2">
           <ThemeToggle label={dict.a11y.themeToggle} />
           <LanguageSwitcher locale={locale} label={dict.a11y.languageSwitch} />
+          <Link
+            href={`/${locale}/login`}
+            className="hidden rounded-full px-3 py-1.5 text-sm text-neutral-500 transition-colors hover:text-neutral-900 md:inline-flex dark:text-neutral-400 dark:hover:text-neutral-100"
+          >
+            {dict.nav.login}
+          </Link>
+          <Link
+            href={`/${locale}/register`}
+            className="hidden rounded-full bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-700 md:inline-flex dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-300"
+          >
+            {dict.nav.register}
+          </Link>
           <button
             type="button"
             aria-label={open ? dict.a11y.closeMenu : dict.a11y.openMenu}
@@ -104,6 +123,22 @@ export function Navbar({ locale, dict }: { locale: Locale; dict: Dictionary }) {
               {link.label}
             </Link>
           ))}
+          <div className="mt-2 flex items-center justify-between gap-3 border-t border-neutral-200/70 pt-2 dark:border-neutral-800/70">
+            <Link
+              href={`/${locale}/login`}
+              onClick={() => setOpen(false)}
+              className="py-2.5 text-sm text-neutral-600 dark:text-neutral-300"
+            >
+              {dict.nav.login}
+            </Link>
+            <Link
+              href={`/${locale}/register`}
+              onClick={() => setOpen(false)}
+              className="inline-flex items-center justify-center rounded-full bg-neutral-900 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700 dark:bg-white dark:text-neutral-900 dark:hover:bg-neutral-300"
+            >
+              {dict.nav.register}
+            </Link>
+          </div>
         </div>
       ) : null}
     </header>

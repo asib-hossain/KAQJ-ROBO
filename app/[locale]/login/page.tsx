@@ -4,8 +4,8 @@ import { redirect } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { LoginForm } from "@/components/auth/login-form";
 import { withBrand } from "@/components/brand-name";
-import { isSafeRedirectPath } from "@/lib/auth/authorize";
 import { getAuthSession, isGoogleAuthEnabled } from "@/lib/auth/session";
+import { toSafeInternalDestination } from "@/lib/auth/paths";
 import { defaultLocale, isLocale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 
@@ -16,7 +16,10 @@ export const metadata: Metadata = {
 
 /**
  * M1 — login page (plan flow F2). Locale is preserved; `next` is validated
- * as a same-origin path before use. Already-authenticated visitors go
+ * as a same-origin path and narrowed to the allowlist of real internal
+ * destinations (lib/auth/paths.ts) before use, so a mistyped value such as
+ * `/deshboard` can never become the post-login target — the form falls back
+ * to the default dashboard instead. Already-authenticated visitors go
  * straight to the dashboard.
  */
 export default async function LoginPage({
@@ -36,7 +39,7 @@ export default async function LoginPage({
   }
 
   const dict = getDictionary(locale);
-  const nextPath = isSafeRedirectPath(next) ? (next as string) : undefined;
+  const nextPath = toSafeInternalDestination(next);
 
   return (
     <AuthCard title={dict.auth.login.title} subtitle={withBrand(dict.auth.login.subtitle)} locale={locale}>
