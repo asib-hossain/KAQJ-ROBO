@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { AuthCard } from "@/components/auth/auth-card";
 import { VerifyEmailForm } from "@/components/auth/verify-email-form";
 import { getAuthSession } from "@/lib/auth/session";
+import { isSafeRedirectPath } from "@/lib/auth/paths";
 import { defaultLocale, isLocale } from "@/i18n/config";
 import { getDictionary } from "@/i18n/dictionaries";
 
@@ -13,10 +14,16 @@ export const metadata: Metadata = {
 };
 
 /**
- * 6-digit email verification code page — the second, equal path of the SAME
- * Better Auth verification system (the primary path stays the emailed
- * link). Reached from the post-registration "verify with code" action or
+ * 6-digit email verification code page — with the OTP-only policy this is
+ * the SINGLE verification path for email/password accounts (the emailed
+ * link is temporarily disabled). Reached by the automatic redirect after
+ * registration or after a login attempt on an unverified account
+ * (`reason=unverified-login` renders the required bilingual notice), or
  * directly at /{locale}/verify-email?email=….
+ *
+ * `next` carries the intended post-verification destination from the login
+ * hand-off; it is validated as a same-origin path here AND re-validated in
+ * the form, so it can never bounce the user off-site.
  */
 export default async function VerifyEmailPage({
   params,
@@ -37,10 +44,19 @@ export default async function VerifyEmailPage({
   const dict = getDictionary(locale);
   const emailParam = query.email;
   const initialEmail = typeof emailParam === "string" ? emailParam.slice(0, 254) : "";
+  const nextParam = query.next;
+  const nextPath = typeof nextParam === "string" && isSafeRedirectPath(nextParam) ? nextParam : undefined;
+  const notice = query.reason === "unverified-login" ? ("unverified-login" as const) : null;
 
   return (
     <AuthCard title={dict.auth.verifyCode.title} subtitle={dict.auth.verifyCode.subtitle} locale={locale}>
-      <VerifyEmailForm locale={locale} t={dict.auth} initialEmail={initialEmail} />
+      <VerifyEmailForm
+        locale={locale}
+        t={dict.auth}
+        initialEmail={initialEmail}
+        notice={notice}
+        nextPath={nextPath}
+      />
     </AuthCard>
   );
 }

@@ -18,9 +18,13 @@ type FieldErrors = Partial<Record<"name" | "email" | "phone" | "password" | "con
  * Auth before-hook, so a crafted request gains nothing.
  *
  * Enumeration note: with email verification required, a duplicate email
- * returns the same "check your inbox" response as success, and a duplicate
- * phone returns the generic registration_failed message — neither response
- * reveals which emails or phones exist.
+ * returns the same fake-success response as a real registration, and a
+ * duplicate phone returns the generic registration_failed message — neither
+ * response reveals which emails or phones exist. Both cases take the SAME
+ * post-registration path: a direct redirect to the OTP verification page
+ * with the email prefilled (the code itself only ever reaches the inbox).
+ *
+ * OTP-only policy: registration sends a 6-digit code (no verification link).
  */
 export function RegisterForm({
   locale,
@@ -33,7 +37,6 @@ export function RegisterForm({
   const [busy, setBusy] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [formErrorKey, setFormErrorKey] = useState<keyof Dictionary["auth"]["errors"] | null>(null);
-  const [checkEmail, setCheckEmail] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState("");
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -80,31 +83,14 @@ export function RegisterForm({
         return;
       }
       /* Uniform for both new accounts and duplicate emails (enumeration
-       * protection): the customer checks their inbox for the link. */
-      setCheckEmail(true);
+       * protection): go straight to the OTP verification page with the
+       * email prefilled — the code itself only ever reaches the inbox. */
       setBusy(false);
-      router.refresh();
+      router.push(`/${locale}/verify-email?email=${encodeURIComponent(submittedEmail)}`);
     } catch {
       setFormErrorKey("generic");
       setBusy(false);
     }
-  }
-
-  if (checkEmail) {
-    /* Uniform response for new and duplicate emails; the email carried in
-     * the query is only a UX prefill for the code page — the code itself
-     * goes to the inbox owner, never into any URL. */
-    return (
-      <div className="space-y-4">
-        <FormAlert tone="info">{t.register.checkEmail}</FormAlert>
-        <a
-          href={`/${locale}/verify-email?email=${encodeURIComponent(submittedEmail)}`}
-          className="inline-flex w-full items-center justify-center rounded-full border border-neutral-300 px-5 py-3 text-sm font-semibold text-neutral-800 transition hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-100 dark:hover:bg-neutral-800"
-        >
-          {t.register.verifyWithCode}
-        </a>
-      </div>
-    );
   }
 
   return (

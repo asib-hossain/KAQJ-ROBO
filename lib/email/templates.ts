@@ -124,27 +124,34 @@ ${cta}
   return { subject: `${APP} · ${title}`, html, text };
 }
 
-/** Registration email verification — link button plus 6-digit code. */
+/**
+ * Registration email verification — 6-digit OTP ONLY (Owner policy, 2026-12-21:
+ * email-link verification is temporarily disabled). The verification URL and
+ * button are deliberately not rendered: the single verification path is the
+ * code entered on /{locale}/verify-email. Password-reset and email-change
+ * emails keep their delivered links (unrelated flows, unchanged).
+ */
 export function verificationEmail(variables: TemplateVariables): {
   subject: string;
   html: string;
   text: string;
 } {
-  const url = variables.url as string;
   return layout(
     "Verify your email · ইমেইল যাচাই করুন",
-    `${bnGreeting(variables.name)} আপনার ${APP} অ্যাকাউন্টের ইমেইল ঠিকানা নিশ্চিত করতে নিচের বাটনে ক্লিক করুন অথবা verification code ব্যবহার করুন। কোড এবং লিঙ্ক একবারই ব্যবহারযোগ্য এবং নির্দিষ্ট সময় পর মেয়াদোত্তীর্ণ হবে।`,
-    `${enGreeting(variables.name)} Please verify your email address to activate your ${APP} account. You can click the button below or enter the verification code on the verification page. The code and link are single-use and expire after a limited time.`,
-    "Verify email · ইমেইল যাচাই করুন",
-    url,
+    `${bnGreeting(variables.name)} আপনার ${APP} অ্যাকাউন্টের ইমেইল ঠিকানা নিশ্চিত করতে নিচের ৬ ডিজিটের কোডটি যাচাই পৃষ্ঠায় ব্যবহার করুন। কোডটি একবারই ব্যবহারযোগ্য এবং নির্দিষ্ট সময় পর মেয়াদোত্তীর্ণ হবে।`,
+    `${enGreeting(variables.name)} Please verify your email address to activate your ${APP} account. Enter the 6-digit code below on the verification page. The code is single-use and expires after a limited time.`,
+    undefined,
+    undefined,
     variables.code,
   );
 }
 
 /**
- * Code-only fallback (sent when the email-otp plugin's resend endpoint is
- * used directly). No user name is known on that path, so the neutral
- * greeting fallback applies.
+ * Code-only verification email — sent by the email-otp plugin's own
+ * resend endpoint (`/email-otp/send-verification-otp`), which the
+ * verification page uses for resends. No user name is known at the plugin
+ * boundary, so the callback resolves it read-only from the users table;
+ * when it cannot, the neutral greeting fallback applies.
  */
 export function emailCodeEmail(variables: TemplateVariables): {
   subject: string;
@@ -237,7 +244,7 @@ export function orderStatusNotificationEmail(variables: TemplateVariables): {
 } {
   return layout(
     "Order status update · অর্ডার স্ট্যাটাস",
-    `${bnGreeting(variables.name)} অর্ডার স্ট্যাটাস নোটিফিকেশন একটি পরবর্তী মাইলস্টোনে সক্রিয় হবে।`,
+    `${bnGreeting(variables.name)} অর্ডার স্ট্যাটাস নোটিফিকেশন ইমেইল একটি পরবর্তী মাইলস্টোনে সক্রিয় হবে।`,
     `${enGreeting(variables.name)} order status notifications activate in a later milestone.`,
   );
 }
