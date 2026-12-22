@@ -1,0 +1,21 @@
+import type { Locale } from "./config";
+
+/**
+ * Single source of truth for UI copy.
+ * `bn` defines the shape; `en` is type-enforced to match it exactly.
+ * Keep copy minimal by design (Owner direction: avoid excessive text).
+ */
+const bn = {
+  meta: {
+    title: "KAQJ ROBO",
+    description:
+      "KAQJ ROBO — কমপ্যাক্ট রোবট ডিজাইন ও তৈরির প্রতিষ্ঠান। প্রথম দুটি রোবট: QUBI ও ERA।",
+  },
+  nav: {
+    robots: "রোবট",
+    technology: "প্রযুক্তি",
+    about: "আমাদের সম্পর্কে",
+    contact: "যোগাযোগ",
+    login: "লগ ইন",
+    register: "নিবন্ধন করুন",
+  },
