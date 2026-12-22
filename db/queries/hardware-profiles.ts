@@ -165,8 +165,18 @@ function validateOptionalId(value: unknown, field: string): ValidationResult<str
   return { ok: true, value };
 }
 
-/** Validates a create payload; `name` and `config` are required. */
-export function parseCreatePayload(body: unknown): ValidationResult<CreateProfileInput> {
+/**
+ * Validates a create payload; `name` and `config` are required.
+ *
+ * Attribution (`createdBy`) is intentionally NOT part of the request
+ * contract: the stored value is assigned server-side from the authenticated
+ * Owner's verified identity (see the POST route handler), so a client-supplied
+ * `createdBy` can influence neither validation nor persistence — it is
+ * ignored even when it happens to be well-formed.
+ */
+export type ParsedCreatePayload = Omit<CreateProfileInput, "createdBy">;
+
+export function parseCreatePayload(body: unknown): ValidationResult<ParsedCreatePayload> {
   if (!isPlainObject(body)) {
     return { ok: false, error: "request body must be a JSON object" };
   }
@@ -182,9 +192,6 @@ export function parseCreatePayload(body: unknown): ValidationResult<CreateProfil
 
   const sourceProfileId = validateOptionalId(body.sourceProfileId, "sourceProfileId");
   if (!sourceProfileId.ok) return sourceProfileId;
-
-  const createdBy = validateOptionalId(body.createdBy, "createdBy");
-  if (!createdBy.ok) return createdBy;
 
   let version = 1;
   if (body.version !== undefined) {
@@ -215,7 +222,6 @@ export function parseCreatePayload(body: unknown): ValidationResult<CreateProfil
       schemaVersion,
       isTemplate,
       sourceProfileId: sourceProfileId.value,
-      createdBy: createdBy.value,
     },
   };
 }
@@ -245,7 +251,7 @@ export function parseUpdatePayload(body: unknown): ValidationResult<UpdateProfil
 
   if (body.description !== undefined) {
     const parsed = validateOptionalText(body.description, "description", 500);
-    if (!parsed.ok) return parsed;
+    if (!description.ok) return description;
     update.description = parsed.value;
     hasField = true;
   }
@@ -308,8 +314,57 @@ function toRecord(row: HardwareProfile): HardwareProfileRecord {
   };
 }
 
+/**
+ * SQLite unique-violation signatures. `UNIQUE constraint failed` is the
+ * message text SQLite itself emits; `SQLITE_CONSTRAINT_UNIQUE` is the
+ * unambiguous extended result code that some driver layers surface as a
+ * `code` property instead. The bare `SQLITE_CONSTRAINT` code is deliberately
+ * NOT matched here: it also covers CHECK / NOT NULL / FOREIGN KEY failures,
+ * which must keep surfacing as internal errors, not name-version conflicts.
+ */
+const UNIQUE_MESSAGE_PATTERN = /UNIQUE constraint failed/i;
+const UNIQUE_EXTENDED_CODE = "SQLITE_CONSTRAINT_UNIQUE";
+
+/**
+ * Upper bound for `cause`-chain traversal. The real stack nests at most a
+ * few levels (DrizzleQueryError → LibsqlError → SqliteError), so 10 is a
+ * generous safety bound against adversarially long chains.
+ */
+const MAX_UNIQUE_ERROR_DEPTH = 10;
+
+/**
+ * Detects SQLite unique-constraint failures even when the driver wraps the
+ * original error. Drizzle (>= 0.38) throws a `DrizzleQueryError` whose own
+ * message is just "Failed query: …", keeping the original SQLite error in
+ * `cause`; the libSQL client may add another layer (`LibsqlError` →
+ * `SqliteError`). Detection therefore walks the `cause` chain:
+ *
+ * - depth-limited (`MAX_UNIQUE_ERROR_DEPTH`) so long chains stay bounded;
+ * - cycle-safe via object identity, so a `cause` loop cannot recurse
+ *   forever;
+ * - conservative: only genuine unique-constraint signatures match, so every
+ *   other database error returns false and surfaces as HTTP 500 upstream.
+ */
 export function isUniqueConstraintError(error: unknown): boolean {
-  return error instanceof Error && /UNIQUE constraint failed/i.test(error.message);
+  const visited = new Set<unknown>();
+  let current: unknown = error;
+
+  for (let depth = 0; depth < MAX_UNIQUE_ERROR_DEPTH; depth += 1) {
+    if (!(current instanceof Error)) return false;
+    if (visited.has(current)) return false; /* `cause` cycle: stop safely. */
+    visited.add(current);
+
+    if (UNIQUE_MESSAGE_PATTERN.test(current.message)) return true;
+
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string" && code.toUpperCase() === UNIQUE_EXTENDED_CODE) {
+      return true;
+    }
+
+    current = (current as { cause?: unknown }).cause;
+  }
+
+  return false;
 }
 
 export async function listHardwareProfiles(
