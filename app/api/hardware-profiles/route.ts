@@ -8,6 +8,7 @@ import {
   parseCreatePayload,
 } from "@/db/queries/hardware-profiles";
 import { requireOwner } from "@/lib/api-owner-guard";
+import { resolveOwnerDecision } from "@/lib/auth/authorize";
 
 export const dynamic = "force-dynamic";
 
@@ -34,10 +35,30 @@ export async function GET() {
   }
 }
 
-/** POST /api/hardware-profiles — create a hardware profile from validated JSON. */
+/**
+ * POST /api/hardware-profiles — create a hardware profile from validated JSON.
+ *
+ * Attribution is decided server-side: the stored `createdBy` always comes
+ * from the authenticated Owner's verified identity (the authorization
+ * decision below), never from the request body. Client-supplied `createdBy`
+ * is ignored outright — it can influence neither validation nor persistence.
+ */
 export async function POST(request: Request) {
-  const denial = await requireOwner();
-  if (denial) return denial;
+  const decision = await resolveOwnerDecision();
+  if (!decision.allow) {
+    /* Mirrors requireOwner()'s fail-closed denial responses exactly — same
+     * body shape, messages and status codes as lib/api-owner-guard.ts. */
+    return NextResponse.json(
+      {
+        error: decision.code,
+        message:
+          decision.status === 401
+            ? "Authentication required. Sign in as the owner to use this endpoint."
+            : "You do not have permission to access this resource.",
+      },
+      { status: decision.status },
+    );
+  }
 
   let body: unknown;
   try {
@@ -46,6 +67,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "invalid_json" }, { status: 400 });
   }
 
+  /* parseCreatePayload does not accept `createdBy` from the payload; the
+   * database input is assigned the decision's verified userId here. */
   const parsed = parseCreatePayload(body);
   if (!parsed.ok) {
     return NextResponse.json(
@@ -55,7 +78,10 @@ export async function POST(request: Request) {
   }
 
   try {
-    const item = await createHardwareProfile(getDatabase(), parsed.value);
+    const item = await createHardwareProfile(getDatabase(), {
+      ...parsed.value,
+      createdBy: decision.userId,
+    });
     return NextResponse.json({ item }, { status: 201 });
   } catch (error) {
     if (isUniqueConstraintError(error)) {
