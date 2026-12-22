@@ -13,8 +13,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 /**
  * Sticky, minimal navbar: wordmark, four nav links, theme toggle,
  * language switcher, auth entry points (Log in link + Register pill) and a
- * mobile menu. No logo asset required in W1 —
- * the wordmark is typographic.
+ * mobile menu. No logo asset required in W1 — the wordmark is typographic.
  *
  * Auth entries (Owner request): on desktop they sit in the action area right
  * after the LanguageSwitcher — a quiet text link and a filled pill built from
