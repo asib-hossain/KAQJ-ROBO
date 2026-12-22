@@ -16,6 +16,8 @@ const bn = {
     technology: "প্রযুক্তি",
     about: "আমাদের সম্পর্কে",
     contact: "যোগাযোগ",
+    login: "লগ ইন",
+    register: "নিবন্ধন করুন",
   },
   hero: {
     title: "নিখুঁত রোবটিক্স।",
@@ -203,6 +205,8 @@ const en: Dictionary = {
     technology: "Technology",
     about: "About",
     contact: "Contact",
+    login: "Log in",
+    register: "Register",
   },
   hero: {
     title: "Precision robotics.",
