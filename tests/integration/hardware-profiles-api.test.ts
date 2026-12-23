@@ -145,6 +145,15 @@ async function promoteToOwner(email: string): Promise<void> {
   });
 }
 
+/** Reads a provisioned actor's user id straight from the scratch database. */
+async function userIdFor(email: string): Promise<string> {
+  const row = await scratch.execute({
+    sql: "SELECT id FROM users WHERE email = ?",
+    args: [email],
+  });
+  return String((row.rows[0] as unknown as { id: unknown }).id);
+}
+
 let ownerCookies: string | null = null;
 let customerCookies: string | null = null;
 let suspendedCookies: string | null = null;
@@ -260,19 +269,23 @@ describe("hardware profiles API — integration (Admin Phase 1)", () => {
     expect(body.items).toEqual([]);
   });
 
-  it("T05: owner can create a profile — server defaults apply, createdBy stays null", async () => {
+  it("T05: owner can create a profile — server defaults apply and createdBy is the authenticated Owner (server-verified attribution)", async () => {
     await ensureActors();
     actAs(ownerCookies);
 
     const response = await postCreate(createBody("QUBI Basic"));
     expect(response.status).toBe(201);
 
+    /* PR #11 server contract: the POST route resolves the authenticated
+     * Owner via resolveOwnerDecision() and stores that verified userId as
+     * attribution; the client never sends createdBy. */
+    const ownerId = await userIdFor("owner@phase1.test");
     const item = ((await response.json()) as { item: Record<string, unknown> }).item;
     expect(item.name).toBe("QUBI Basic");
     expect(item.version).toBe(1);
     expect(item.schemaVersion).toBe(1);
     expect(item.isTemplate).toBe(false);
-    expect(item.createdBy).toBeNull();
+    expect(item.createdBy).toBe(ownerId);
     expect(item.sourceProfileId).toBeNull();
     expect(item.config).toEqual(validConfig);
     basicId = String(item.id);
@@ -406,28 +419,21 @@ describe("hardware profiles API — integration (Admin Phase 1)", () => {
     expect(bigPatch.status).toBe(400);
   });
 
-  it("T12: (name, version) uniqueness is enforced by the database — the documented 409 contract is currently broken server-side (KNOWN GAP, see PR report)", async () => {
+  it("T12: (name, version) uniqueness is enforced by the database and mapped to HTTP 409 profile_name_version_conflict", async () => {
     await ensureActors();
     actAs(ownerCookies);
 
     const first = await postCreate(createBody("QUBI Conflict"));
     expect(first.status).toBe(201);
 
-    /* KNOWN GAP — pinned as REAL current behavior: the route intends to map
-     * UNIQUE constraint violations to 409 profile_name_version_conflict, but
-     * isUniqueConstraintError() in db/queries/hardware-profiles.ts only
-     * inspects error.message, while drizzle-orm 0.45.4 wraps the LibsqlError
-     * ("UNIQUE constraint failed: ...") inside a DrizzleQueryError whose
-     * .message is "Failed query: ..." and the real message moves to .cause.
-     * The 409 branch is therefore dead code and conflicts return a generic
-     * 500. The one-line fix (also inspect error.cause) touches a file that
-     * is outside the approved Phase 1 scope, so it is reported to the Owner
-     * instead of being fixed here; this test MUST be rewritten to expect 409
-     * once that fix is approved. The AdminWorkspace compensates in-scope
-     * with a client-side (name, version) pre-check for clear messages. */
+    /* PR #11 server contract: isUniqueConstraintError() walks the
+     * drizzle-wrapped cause chain (DrizzleQueryError → LibsqlError →
+     * SqliteError), so genuine UNIQUE violations map to
+     * 409 profile_name_version_conflict. Unrelated database failures keep
+     * surfacing as a generic 500 (pinned by T15). */
     const second = await postCreate(createBody("QUBI Conflict"));
-    expect(second.status).toBe(500);
-    expect((await errorBody(second)).error).toBe("internal_error");
+    expect(second.status).toBe(409);
+    expect((await errorBody(second)).error).toBe("profile_name_version_conflict");
 
     /* Integrity still holds: no duplicate row was written. */
     const afterDuplicate = await getList();
@@ -439,40 +445,36 @@ describe("hardware profiles API — integration (Admin Phase 1)", () => {
     expect(v2.status).toBe(201);
 
     /* An update that would rename a v1 row onto an existing (name, v1) pair
-     * fails loudly — never a silent overwrite of another version. */
+     * fails loudly with the same 409 contract — never a silent overwrite of
+     * another version. */
     const clash = await patchId(basicId, { name: "QUBI Conflict" });
-    expect(clash.status).toBe(500);
+    expect(clash.status).toBe(409);
+    expect((await errorBody(clash)).error).toBe("profile_name_version_conflict");
     const kept = await getId(basicId);
     expect(((await kept.json()) as { item: { name: string } }).item.name).toBe("QUBI Basic Renamed");
   });
 
-  it("T13: createdBy stays null when the client omits it; a raw client-supplied createdBy of a REAL user is currently persisted (KNOWN GAP, see PR report)", async () => {
+  it("T13: the stored createdBy always reflects the authenticated Owner; client-supplied createdBy is ignored", async () => {
     await ensureActors();
     actAs(ownerCookies);
 
-    /* Official Phase 1 client path: identity metadata is never sent. */
+    /* Official Phase 1 client path: identity metadata is never sent. The
+     * server attributes the row to the authenticated Owner's verified
+     * identity (PR #11 server contract). */
+    const ownerId = await userIdFor("owner@phase1.test");
     const clean = await postCreate(createBody("QUBI Clean"));
     expect(clean.status).toBe(201);
-    expect(((await clean.json()) as { item: { createdBy: string | null } }).item.createdBy).toBeNull();
+    expect(((await clean.json()) as { item: { createdBy: string | null } }).item.createdBy).toBe(ownerId);
 
-    /* KNOWN GAP — pinned as REAL current behavior: the API validates and
-     * stores a raw client-supplied createdBy verbatim when it matches an
-     * existing users.id (nonexistent ids fail the foreign key). The route
-     * already holds the authenticated Owner identity in its guard decision
-     * but never overrides the field; assigning createdBy server-side
-     * requires a change to app/api/hardware-profiles/route.ts, which is
-     * outside the approved Phase 1 file scope, so it is reported to the
-     * Owner instead of being fixed here. This test MUST be rewritten to
-     * expect the session identity once that hardening lands. */
-    const customerRow = await scratch.execute({
-      sql: "SELECT id FROM users WHERE email = ?",
-      args: ["customer@phase1.test"],
-    });
-    const customerId = String((customerRow.rows[0] as unknown as { id: unknown }).id);
+    /* Spoof attempt: a client-supplied createdBy matching a REAL user id is
+     * ignored outright — parseCreatePayload does not read the field and the
+     * route assigns the session identity (PR #11), so the stored attribution
+     * is still the authenticated Owner, never the client-supplied value. */
+    const customerId = await userIdFor("customer@phase1.test");
 
     const spoof = await postCreate(createBody("QUBI Spoof", { createdBy: customerId }));
     expect(spoof.status).toBe(201);
-    expect(((await spoof.json()) as { item: { createdBy: string | null } }).item.createdBy).toBe(customerId);
+    expect(((await spoof.json()) as { item: { createdBy: string | null } }).item.createdBy).toBe(ownerId);
   });
 
   it("T14: schemaVersion validation cannot be bypassed by the client", async () => {
