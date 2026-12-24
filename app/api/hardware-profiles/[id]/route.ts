@@ -8,13 +8,16 @@ import {
   parseUpdatePayload,
   updateHardwareProfile,
 } from "@/db/queries/hardware-profiles";
-import { requireOwner } from "@/lib/api-owner-guard";
+import { requirePanelPermission } from "@/lib/api-owner-guard";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Single hardware profile (owner data). Every handler is behind the owner
- * guard and therefore returns 401 until the auth milestone ships.
+ * Single hardware profile (Admin Panel data). Authorization (Admin Phase
+ * 2): the Owner passes unconditionally; an `admin` passes only with the
+ * matching panel permission (view / edit / delete) re-read from
+ * admin_permissions on every request; every other caller receives the same
+ * fail-closed 401/403 contract as before.
  */
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -25,7 +28,7 @@ function notFoundResponse(): NextResponse {
 
 /** GET /api/hardware-profiles/[id] — fetch one profile by id. */
 export async function GET(_request: Request, context: RouteContext) {
-  const denial = await requireOwner();
+  const denial = await requirePanelPermission("hardwareProfiles.view");
   if (denial) return denial;
 
   const { id } = await context.params;
@@ -44,7 +47,7 @@ export async function GET(_request: Request, context: RouteContext) {
 
 /** PATCH /api/hardware-profiles/[id] — partially update a profile. */
 export async function PATCH(request: Request, context: RouteContext) {
-  const denial = await requireOwner();
+  const denial = await requirePanelPermission("hardwareProfiles.edit");
   if (denial) return denial;
 
   const { id } = await context.params;
@@ -84,7 +87,7 @@ export async function PATCH(request: Request, context: RouteContext) {
 
 /** DELETE /api/hardware-profiles/[id] — remove a profile. */
 export async function DELETE(_request: Request, context: RouteContext) {
-  const denial = await requireOwner();
+  const denial = await requirePanelPermission("hardwareProfiles.delete");
   if (denial) return denial;
 
   const { id } = await context.params;
