@@ -6,12 +6,15 @@ import { defineConfig } from "drizzle-kit";
  * Minimal .env.local loader so `npm run db:generate` / `npm run db:migrate`
  * work locally without exporting variables by hand. Real environment
  * variables always win; nothing is ever read from or written to logs here.
+ * Values are trimmed first so paste artifacts (trailing spaces/tabs) can
+ * never leak into DATABASE_URL / DATABASE_AUTH_TOKEN; surrounding quotes
+ * are stripped afterwards, matching the Next.js env-file semantics.
  */
 try {
   for (const line of readFileSync(".env.local", "utf8").split("\n")) {
     const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
     if (match && process.env[match[1]] === undefined) {
-      process.env[match[1]] = match[2].replace(/^["']|["']$/g, "");
+      process.env[match[1]] = match[2].trim().replace(/^["']|["']$/g, "");
     }
   }
 } catch {
