@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 
 import { getDatabase } from "@/db";
-import { users } from "@/db/schema";
+import { adminPermissions, users } from "@/db/schema";
+import { readStoredPermissions } from "@/lib/admin/permissions";
 import { getAuthSession } from "@/lib/auth/session";
 
 /**
@@ -94,6 +95,166 @@ export async function resolveOwnerDecision(): Promise<AccessDecision> {
     banned: user.banned,
     banExpires: user.banExpires,
   });
+}
+
+/**
+ * Admin Phase 2 — panel permission decision (pure, unit-testable).
+ *
+ * Layering with resolveOwnerAccess (which stays unchanged):
+ * - the Owner passes unconditionally — full access is a property of the role;
+ * - an `admin` passes only when the requested permission key is in the
+ *   permission set stored server-side (admin_permissions.permissions);
+ * - every other authenticated user (customers included) is denied;
+ * - ban state and authentication are checked exactly as before.
+ *
+ * `permissions` is what the caller resolved from the DATABASE — never from
+ * the session token and never from client input. An empty/missing set for an
+ * admin is the fail-closed default ("new admins receive no permissions").
+ */
+export function resolvePanelAccess(input: {
+  authenticated: boolean;
+  userId?: string;
+  role?: string | null;
+  banned?: boolean | null;
+  banExpires?: Date | null;
+  permissions?: readonly string[] | null;
+  permission: string;
+}): AccessDecision {
+  if (!input.authenticated || !input.userId) {
+    return { allow: false, status: 401, code: "authentication_required" };
+  }
+  const banActive =
+    input.banned === true &&
+    (!input.banExpires || input.banExpires.getTime() > Date.now());
+  if (banActive) {
+    return { allow: false, status: 403, code: "account_suspended" };
+  }
+  if (input.role === "owner") {
+    return { allow: true, userId: input.userId };
+  }
+  if (
+    input.role === "admin" &&
+    Array.isArray(input.permissions) &&
+    input.permissions.includes(input.permission)
+  ) {
+    return { allow: true, userId: input.userId };
+  }
+  return { allow: false, status: 403, code: "forbidden" };
+}
+
+/**
+ * Request-level panel permission decision. Re-reads role, ban state AND the
+ * admin's permission set from the database on every request (fail-closed).
+ * Owners skip the permissions lookup entirely — they always pass.
+ */
+export async function resolvePanelPermissionDecision(
+  permission: string,
+): Promise<AccessDecision> {
+  const user = await resolveAuthenticatedUser();
+  if (!user) {
+    return { allow: false, status: 401, code: "authentication_required" };
+  }
+
+  let permissions: string[] | null = null;
+  if (user.role !== "owner") {
+    try {
+      const rows = await getDatabase()
+        .select({ permissions: adminPermissions.permissions })
+        .from(adminPermissions)
+        .where(eq(adminPermissions.userId, user.userId))
+        .limit(1);
+      permissions = rows[0] ? readStoredPermissions(rows[0].permissions) : [];
+    } catch {
+      /* Fail-closed: any resolution error denies non-owner access. */
+      return { allow: false, status: 403, code: "forbidden" };
+    }
+  }
+
+  return resolvePanelAccess({
+    authenticated: true,
+    userId: user.userId,
+    role: user.role,
+    banned: user.banned,
+    banExpires: user.banExpires,
+    permissions,
+    permission,
+  });
+}
+
+/**
+ * Admin Phase 2 — viewer profile for the Admin Panel page guard. Extends the
+ * previous owner-only page decision: the Owner sees the full console, an
+ * `admin` is admitted with the permissions resolved server-side (the client
+ * may only render what was granted — every API enforces independently), and
+ * every other authenticated user is denied exactly as before.
+ */
+export type WorkspaceViewer =
+  | {
+      allow: true;
+      userId: string;
+      role: "owner" | "admin";
+      permissions: string[];
+      emailVerified: boolean;
+    }
+  | { allow: false; status: 401 | 403; code: string };
+
+export async function resolveWorkspaceViewer(): Promise<WorkspaceViewer> {
+  try {
+    const authSession = await getAuthSession();
+    if (!authSession?.user?.id) {
+      return { allow: false, status: 401, code: "authentication_required" };
+    }
+
+    const rows = await getDatabase()
+      .select({
+        id: users.id,
+        role: users.role,
+        banned: users.banned,
+        banExpires: users.banExpires,
+        emailVerified: users.emailVerified,
+      })
+      .from(users)
+      .where(eq(users.id, authSession.user.id))
+      .limit(1);
+
+    const user = rows[0];
+    if (!user) {
+      return { allow: false, status: 401, code: "authentication_required" };
+    }
+    const banActive =
+      user.banned && (!user.banExpires || user.banExpires.getTime() > Date.now());
+    if (banActive) {
+      return { allow: false, status: 403, code: "account_suspended" };
+    }
+    if (user.role !== "owner" && user.role !== "admin") {
+      return { allow: false, status: 403, code: "forbidden" };
+    }
+
+    if (user.role === "owner") {
+      return {
+        allow: true,
+        userId: user.id,
+        role: "owner",
+        permissions: [],
+        emailVerified: user.emailVerified,
+      };
+    }
+
+    const permRows = await getDatabase()
+      .select({ permissions: adminPermissions.permissions })
+      .from(adminPermissions)
+      .where(eq(adminPermissions.userId, user.id))
+      .limit(1);
+    return {
+      allow: true,
+      userId: user.id,
+      role: "admin",
+      permissions: permRows[0] ? readStoredPermissions(permRows[0].permissions) : [],
+      emailVerified: user.emailVerified,
+    };
+  } catch {
+    return { allow: false, status: 401, code: "authentication_required" }; /* Fail-closed. */
+  }
 }
 
 /**
