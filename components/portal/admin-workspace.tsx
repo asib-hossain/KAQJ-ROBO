@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 
 import { BrandName, withBrand } from "@/components/brand-name";
+import { AdminAuditTrail, AdminManagement } from "@/components/portal/admin-management";
 import {
   ProfileApiError,
   createProfile,
@@ -44,6 +45,7 @@ type Notice = { kind: "info" | "success" | "error"; text: string };
 const en = {
   eyebrow: "OWNER CONSOLE", title: "Control the platform.", subtitle: "Manage robot configurations and monitor the OS release pipeline from one workspace.",
   back: "View website", overview: "Overview", profiles: "Hardware profiles", os: "OS management", devices: "Devices", orders: "Orders",
+  admins: "Admin management", auditLog: "Audit log",
   welcome: "Good to see you.", note: "Your private workspace for KAQJ ROBO operations.",
   saved: "Saved profiles", board: "Supported boards", pipeline: "Release pipeline", github: "GitHub connection",
   connectedLater: "Connection will be configured later", notConnected: "Not connected", view: "View details",
@@ -89,6 +91,7 @@ type Copy = typeof en;
 const bn: Copy = {
   eyebrow: "ওনার কনসোল", title: "প্ল্যাটফর্ম পরিচালনা করুন।", subtitle: "এক জায়গা থেকে Robot Configuration তৈরি করুন এবং OS Release Pipeline দেখুন।",
   back: "ওয়েবসাইট দেখুন", overview: "ওভারভিউ", profiles: "Hardware Profiles", os: "OS Management", devices: "ডিভাইস", orders: "অর্ডার",
+  admins: "অ্যাডমিন ম্যানেজমেন্ট", auditLog: "অডিট লগ",
   welcome: "স্বাগতম।", note: "KAQJ ROBO পরিচালনার জন্য আপনার নিজস্ব Workspace।",
   saved: "সেভ করা Profile", board: "সমর্থিত Board", pipeline: "Release Pipeline", github: "GitHub সংযোগ",
   connectedLater: "পরে সংযোগ করা হবে", notConnected: "সংযুক্ত নয়", view: "বিস্তারিত",
@@ -240,8 +243,23 @@ function Icon({ name }: { name: "grid" | "cpu" | "layers" | "github" | "box" | "
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="size-4">{paths[name]}</svg>;
 }
 
-export function AdminWorkspace({ locale }: { locale: Locale }) {
+/**
+ * Server-resolved viewer profile handed down by the admin page guard:
+ * the Owner (role "owner", full console) or an admin with the permission
+ * set granted by the Owner. The flags below only shape RENDERING — every
+ * panel API enforces the same permission independently server-side.
+ */
+export type WorkspaceViewer = { role: "owner" | "admin"; permissions: string[] };
+
+export function AdminWorkspace({ locale, viewer }: { locale: Locale; viewer?: WorkspaceViewer }) {
   const t = copy[locale];
+  const isOwner = viewer?.role !== "admin";
+  const grantedPermissions = viewer?.permissions ?? [];
+  const canViewProfiles = isOwner || grantedPermissions.includes("hardwareProfiles.view");
+  const canCreateProfiles = isOwner || grantedPermissions.includes("hardwareProfiles.create");
+  const canEditProfiles = isOwner || grantedPermissions.includes("hardwareProfiles.edit");
+  const canDeleteProfiles = isOwner || grantedPermissions.includes("hardwareProfiles.delete");
+  const canViewAudit = isOwner || grantedPermissions.includes("auditLogs.view");
   const [active, setActive] = useState("overview");
   const [profiles, setProfiles] = useState<HardwareProfileRecord[]>([]);
   const [form, setForm] = useState<ProfileFormValues>(emptyFormValues());
@@ -255,8 +273,12 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
   const [legacy, setLegacy] = useState<LegacyScan | null>(null);
 
   /* Initial + manual reloads. All state changes happen after the await, so
-   * no state is ever synchronized inside the effect body itself. */
+   * no state is ever synchronized inside the effect body itself. Admins
+   * without hardware-profile visibility never fetch profile data (their
+   * render sites are gated by canViewProfiles), and the legacy
+   * browser-storage import stays an Owner-only affordance. */
   useEffect(() => {
+    if (!canViewProfiles) return;
     let active = true;
     (async () => {
       try {
@@ -264,12 +286,14 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
         if (!active) return;
         setProfiles(items);
         setListState("ready");
-        const legacyScan = detectLegacyProfiles();
-        let dismissed = true;
-        try {
-          dismissed = window.sessionStorage.getItem(LEGACY_DISMISS_KEY) === "1";
-        } catch { /* Session storage unavailable — keep the banner hidden. */ }
-        if (legacyScan.items.length > 0 && !dismissed) setLegacy(legacyScan);
+        if (isOwner) {
+          const legacyScan = detectLegacyProfiles();
+          let dismissed = true;
+          try {
+            dismissed = window.sessionStorage.getItem(LEGACY_DISMISS_KEY) === "1";
+          } catch { /* Session storage unavailable — keep the banner hidden. */ }
+          if (legacyScan.items.length > 0 && !dismissed) setLegacy(legacyScan);
+        }
       } catch {
         if (!active) return;
         setListState("error");
@@ -278,7 +302,7 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
     return () => {
       active = false;
     };
-  }, [locale, reloadToken]);
+  }, [locale, reloadToken, canViewProfiles, isOwner]);
 
   function update<K extends keyof ProfileFormValues>(key: K, value: ProfileFormValues[K]) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -464,10 +488,16 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
 
   const nav = [
     { id: "overview", label: t.overview, icon: "grid" as const },
-    { id: "profiles", label: t.profiles, icon: "layers" as const },
-    { id: "os", label: t.os, icon: "github" as const },
-    { id: "devices", label: t.devices, icon: "box" as const },
-    { id: "orders", label: t.orders, icon: "orders" as const },
+    ...(canViewProfiles ? [{ id: "profiles", label: t.profiles, icon: "layers" as const }] : []),
+    ...(isOwner
+      ? [
+          { id: "os", label: t.os, icon: "github" as const },
+          { id: "devices", label: t.devices, icon: "box" as const },
+          { id: "orders", label: t.orders, icon: "orders" as const },
+          { id: "admins", label: t.admins, icon: "users" as const },
+        ]
+      : []),
+    ...(canViewAudit ? [{ id: "audit", label: t.auditLog, icon: "check" as const }] : []),
   ];
 
   return (
@@ -488,9 +518,9 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
 
           <section className="min-w-0 space-y-5">
             {active === "overview" && <>
-              <div className="rounded-3xl bg-neutral-950 p-6 text-white sm:p-8"><p className="text-xs tracking-[.2em] text-neutral-400">{t.welcome.toUpperCase()}</p><div className="mt-3 flex flex-wrap items-end justify-between gap-4"><div><h2 className="font-display text-3xl font-semibold sm:text-4xl">{withBrand("KAQJ ROBO OS Center")}</h2><p className="mt-2 text-sm text-neutral-400">{withBrand(t.note)}</p></div><button onClick={() => setActive("profiles")} className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-3 text-sm font-semibold text-neutral-950"><Icon name="plus"/>{t.newProfile}</button></div></div>
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[{label:t.saved,value:listState === "loading" ? "…" : String(profiles.length),icon:"layers" as const},{label:t.board,value:"2",icon:"cpu" as const},{label:t.pipeline,value:t.waiting,icon:"radio" as const},{label:t.github,value:t.notConnected,icon:"github" as const}].map((item)=><div key={item.label} className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900/60"><div className="mb-4 flex items-center justify-between text-neutral-500"><span className="text-xs">{item.label}</span><Icon name={item.icon}/></div><p className="text-xl font-semibold">{item.value}</p></div>)}</div>
-              <div className="grid gap-4 xl:grid-cols-2"><button onClick={() => setActive("profiles")} className="rounded-3xl border border-neutral-200 bg-white p-6 text-left transition hover:border-neutral-400 dark:border-neutral-800 dark:bg-neutral-900/60 dark:hover:border-neutral-600"><div className="mb-5 grid size-11 place-items-center rounded-2xl bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"><Icon name="layers"/></div><h3 className="text-lg font-semibold">{t.profileTitle}</h3><p className="mt-2 text-sm text-neutral-500">{t.profileDesc}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-medium">{t.view}<Icon name="arrow"/></span></button><button onClick={() => setActive("os")} className="rounded-3xl border border-neutral-200 bg-white p-6 text-left transition hover:border-neutral-400 dark:border-neutral-800 dark:bg-neutral-900/60 dark:hover:border-neutral-600"><div className="mb-5 grid size-11 place-items-center rounded-2xl bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"><Icon name="github"/></div><h3 className="text-lg font-semibold">{t.releaseTitle}</h3><p className="mt-2 text-sm text-neutral-500">{t.releaseDesc}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-medium">{t.view}<Icon name="arrow"/></span></button></div>
+              <div className="rounded-3xl bg-neutral-950 p-6 text-white sm:p-8"><p className="text-xs tracking-[.2em] text-neutral-400">{t.welcome.toUpperCase()}</p><div className="mt-3 flex flex-wrap items-end justify-between gap-4"><div><h2 className="font-display text-3xl font-semibold sm:text-4xl">{withBrand("KAQJ ROBO OS Center")}</h2><p className="mt-2 text-sm text-neutral-400">{withBrand(t.note)}</p></div>{canViewProfiles && <button onClick={() => setActive("profiles")} className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-3 text-sm font-semibold text-neutral-950"><Icon name="plus"/>{t.newProfile}</button>}</div></div>
+              {canViewProfiles && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[{label:t.saved,value:listState === "loading" ? "…" : String(profiles.length),icon:"layers" as const},{label:t.board,value:"2",icon:"cpu" as const},{label:t.pipeline,value:t.waiting,icon:"radio" as const},{label:t.github,value:t.notConnected,icon:"github" as const}].map((item)=><div key={item.label} className="rounded-2xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900/60"><div className="mb-4 flex items-center justify-between text-neutral-500"><span className="text-xs">{item.label}</span><Icon name={item.icon}/></div><p className="text-xl font-semibold">{item.value}</p></div>)}</div>}
+              {(canViewProfiles || isOwner) && <div className={`grid gap-4 ${canViewProfiles && isOwner ? "xl:grid-cols-2" : ""}`}>{canViewProfiles && <button onClick={() => setActive("profiles")} className="rounded-3xl border border-neutral-200 bg-white p-6 text-left transition hover:border-neutral-400 dark:border-neutral-800 dark:bg-neutral-900/60 dark:hover:border-neutral-600"><div className="mb-5 grid size-11 place-items-center rounded-2xl bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"><Icon name="layers"/></div><h3 className="text-lg font-semibold">{t.profileTitle}</h3><p className="mt-2 text-sm text-neutral-500">{t.profileDesc}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-medium">{t.view}<Icon name="arrow"/></span></button>}{isOwner && <button onClick={() => setActive("os")} className="rounded-3xl border border-neutral-200 bg-white p-6 text-left transition hover:border-neutral-400 dark:border-neutral-800 dark:bg-neutral-900/60 dark:hover:border-neutral-600"><div className="mb-5 grid size-11 place-items-center rounded-2xl bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-200"><Icon name="github"/></div><h3 className="text-lg font-semibold">{t.releaseTitle}</h3><p className="mt-2 text-sm text-neutral-500">{t.releaseDesc}</p><span className="mt-5 inline-flex items-center gap-2 text-sm font-medium">{t.view}<Icon name="arrow"/></span></button>}</div>}
             </>}
 
             {active === "profiles" && <>
@@ -507,8 +537,8 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
                 </div>
               )}
 
-              <div className="grid gap-5 xl:grid-cols-[1.15fr_.85fr]">
-                <div className="rounded-3xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900/60 sm:p-7">
+              <div className={canCreateProfiles || canEditProfiles ? "grid gap-5 xl:grid-cols-[1.15fr_.85fr]" : ""}>
+                {(canCreateProfiles || canEditProfiles) && <div className="rounded-3xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900/60 sm:p-7">
                   <div className="mb-6 flex items-center justify-between"><h3 className="font-semibold">{t.builder}</h3><span className="text-xs text-neutral-500">{editing ? `${t.edit} · v${form.version}` : t.newProfile}</span></div>
                   <div className="grid gap-4 sm:grid-cols-2">
                     <label className="sm:col-span-2"><span className="mb-2 block text-xs text-neutral-500">{t.profileName}</span><input value={form.name} onChange={(e) => update("name", e.target.value)} placeholder="e.g. QUBI Basic" className="w-full rounded-xl border border-neutral-200 bg-transparent px-4 py-3 text-sm outline-none focus:border-neutral-500 dark:border-neutral-700"/></label>
@@ -525,10 +555,10 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
                   {notice && <p role="status" aria-live="polite" className={`mt-4 rounded-xl px-4 py-3 text-xs ${notice.kind === "error" ? "border border-red-200 bg-red-50 text-red-600 dark:border-red-900 dark:bg-red-950/40 dark:text-red-400" : "bg-neutral-100 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300"}`}>{notice.text}</p>}
                   <div className="mt-5 flex flex-wrap gap-2">
                     <button onClick={saveProfile} disabled={busy} aria-busy={busy} className="inline-flex items-center gap-2 rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"><Icon name="save"/>{busy ? t.saving : t.save}</button>
-                    {editing && <button onClick={saveAsNewVersion} disabled={busy} aria-busy={busy} className="rounded-full border border-neutral-300 px-5 py-3 text-sm disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-600">{busy ? t.savingNewVersion : t.saveAsNewVersion}</button>}
+                    {editing && canCreateProfiles && <button onClick={saveAsNewVersion} disabled={busy} aria-busy={busy} className="rounded-full border border-neutral-300 px-5 py-3 text-sm disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-600">{busy ? t.savingNewVersion : t.saveAsNewVersion}</button>}
                     <button onClick={resetForm} disabled={busy} className="rounded-full border border-neutral-200 px-5 py-3 text-sm disabled:opacity-50 dark:border-neutral-700">{t.cancel}</button>
                   </div>
-                </div>
+                </div>}
                 <div className="rounded-3xl border border-neutral-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900/60 sm:p-6">
                   <div className="mb-5 flex items-center justify-between"><h3 className="font-semibold">{t.savedList}</h3><span className="rounded-full bg-neutral-100 px-2.5 py-1 text-xs text-neutral-500 dark:bg-neutral-800">{listState === "loading" ? "…" : profiles.length}</span></div>
                   {listState === "loading" ? (
@@ -553,10 +583,10 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
                             </div>
                           </div>
                           <div className="mt-4 flex flex-wrap gap-2">
-                            <button onClick={() => loadProfile(profile)} disabled={actionBusyId === profile.id || busy} className="rounded-full bg-neutral-950 px-3 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950">{t.load}</button>
-                            <button onClick={() => duplicateExisting(profile)} disabled={actionBusyId === profile.id || busy} aria-label={`${t.duplicate} ${profile.name} v${profile.version}`} className="rounded-full border border-neutral-200 p-2 disabled:opacity-50 dark:border-neutral-700"><Icon name="copy"/></button>
-                            <button onClick={() => loadProfile(profile)} disabled={actionBusyId === profile.id || busy} aria-label={`${t.edit} ${profile.name} v${profile.version}`} className="rounded-full border border-neutral-200 p-2 disabled:opacity-50 dark:border-neutral-700"><Icon name="edit"/></button>
-                            <button onClick={() => removeProfile(profile)} disabled={actionBusyId === profile.id || busy} aria-label={`${t.delete} ${profile.name} v${profile.version}`} className="rounded-full border border-neutral-200 p-2 text-red-500 disabled:opacity-50 dark:border-neutral-700"><Icon name="trash"/></button>
+                            {canEditProfiles && <button onClick={() => loadProfile(profile)} disabled={actionBusyId === profile.id || busy} className="rounded-full bg-neutral-950 px-3 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950">{t.load}</button>}
+                            {canCreateProfiles && <button onClick={() => duplicateExisting(profile)} disabled={actionBusyId === profile.id || busy} aria-label={`${t.duplicate} ${profile.name} v${profile.version}`} className="rounded-full border border-neutral-200 p-2 disabled:opacity-50 dark:border-neutral-700"><Icon name="copy"/></button>}
+                            {canEditProfiles && <button onClick={() => loadProfile(profile)} disabled={actionBusyId === profile.id || busy} aria-label={`${t.edit} ${profile.name} v${profile.version}`} className="rounded-full border border-neutral-200 p-2 disabled:opacity-50 dark:border-neutral-700"><Icon name="edit"/></button>}
+                            {canDeleteProfiles && <button onClick={() => removeProfile(profile)} disabled={actionBusyId === profile.id || busy} aria-label={`${t.delete} ${profile.name} v${profile.version}`} className="rounded-full border border-neutral-200 p-2 text-red-500 disabled:opacity-50 dark:border-neutral-700"><Icon name="trash"/></button>}
                           </div>
                         </div>
                       ))}
@@ -569,6 +599,10 @@ export function AdminWorkspace({ locale }: { locale: Locale }) {
             {active === "os" && <div className="space-y-5"><div><p className="text-xs tracking-[.2em] text-neutral-500">GITHUB · RELEASES · BUILDS</p><h2 className="mt-2 text-2xl font-semibold">{t.releaseTitle}</h2><p className="mt-2 max-w-2xl text-sm text-neutral-500">{t.releaseDesc}</p></div><div className="rounded-3xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900/60"><div className="flex items-center gap-3"><div className="grid size-11 place-items-center rounded-2xl bg-neutral-100 dark:bg-neutral-800"><Icon name="github"/></div><div><p className="font-semibold">asib-hossain / KAQJ-ROBO-MINI-OS</p><p className="text-xs text-neutral-500">{t.repo}</p></div><span className="ml-auto rounded-full border border-neutral-200 px-3 py-1 text-xs text-neutral-500 dark:border-neutral-700">{t.notConnected}</span></div><div className="mt-6 grid gap-3 sm:grid-cols-3">{[t.branch,t.latest,t.workflow].map((label)=><div key={label} className="rounded-2xl bg-neutral-50 p-4 dark:bg-neutral-950"><p className="text-xs text-neutral-500">{label}</p><p className="mt-2 text-sm font-medium">{t.waiting}</p></div>)}</div></div><p className="rounded-2xl bg-neutral-100 p-4 text-xs leading-5 text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">{t.waiting}: GitHub API, repository permissions, CI workflow and release manifest are not connected in this UI-only milestone.</p></div>}
 
             {(active === "devices" || active === "orders") && <div className="rounded-3xl border border-neutral-200 bg-white p-8 dark:border-neutral-800 dark:bg-neutral-900/60"><div className="mb-4 grid size-12 place-items-center rounded-2xl bg-neutral-100 text-neutral-500 dark:bg-neutral-800"><Icon name={active === "devices" ? "box" : "orders"}/></div><h2 className="text-2xl font-semibold">{active === "devices" ? t.devices : t.orders}</h2><p className="mt-2 text-sm text-neutral-500">{t.waiting}. Backend integration is planned for a later milestone.</p></div>}
+
+            {active === "admins" && <AdminManagement locale={locale} />}
+
+            {active === "audit" && <AdminAuditTrail locale={locale} />}
           </section>
         </div>
       </div>
