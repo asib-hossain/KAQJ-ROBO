@@ -234,9 +234,12 @@ describe("POST /api/hardware-profiles — server-verified attribution (Fix 1)", 
 
     const response = await postProfile(validProfile({ name: "Denied Anonymous" }));
     expect(response.status).toBe(401);
+    /* Admin Phase 2: the endpoint is now permission-aware (Owner, or an admin
+     * holding hardwareProfiles.create), so the 401 message no longer says
+     * "as the owner" — the fail-closed contract itself is unchanged. */
     expect((await response.json()) as Record<string, string>).toEqual({
       error: "authentication_required",
-      message: "Authentication required. Sign in as the owner to use this endpoint.",
+      message: "Authentication required. Sign in to use this endpoint.",
     });
     expect(await storedCreatedBy("Denied Anonymous")).toBeNull();
   });
