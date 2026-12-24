@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { resolveOwnerDecision } from "@/lib/auth/authorize";
+import { resolveOwnerDecision, resolvePanelPermissionDecision } from "@/lib/auth/authorize";
 
 /**
  * Owner-operation guard for protected API routes.
@@ -29,6 +29,32 @@ export async function requireOwner(): Promise<NextResponse | null> {
       message:
         decision.status === 401
           ? "Authentication required. Sign in as the owner to use this endpoint."
+          : "You do not have permission to access this resource.",
+    },
+    { status: decision.status },
+  );
+}
+
+/**
+ * Admin Phase 2 — panel permission guard. Same fail-closed response contract
+ * as requireOwner(); the Owner passes unconditionally, while an `admin`
+ * passes only when the permission was granted server-side (stored in
+ * admin_permissions and re-read from the database on every request).
+ * Customers, suspended accounts and unauthenticated callers are rejected
+ * with the exact same bodies as before, so existing clients see no change.
+ */
+export async function requirePanelPermission(
+  permission: string,
+): Promise<NextResponse | null> {
+  const decision = await resolvePanelPermissionDecision(permission);
+  if (decision.allow) return null;
+
+  return NextResponse.json(
+    {
+      error: decision.code,
+      message:
+        decision.status === 401
+          ? "Authentication required. Sign in to use this endpoint."
           : "You do not have permission to access this resource.",
     },
     { status: decision.status },

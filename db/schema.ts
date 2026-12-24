@@ -24,7 +24,9 @@ import {
  * - Security notes:
  *   - `users.role` is constrained by a database CHECK: public registration code
  *     must only ever create `customer` rows; `owner` rows are provisioned
- *     out-of-band by the Owner. Better Auth's admin plugin is configured with
+ *     out-of-band by the Owner (scripts/provision-owner.mjs) and `admin` rows
+ *     are granted ONLY through the Owner-only Admin Management API (never by
+ *     any public code path). Better Auth's admin plugin is configured with
  *     `defaultRole: "customer"` so provider-created rows satisfy the CHECK.
  *   - `users.password_hash` stays reserved-but-unused: Better Auth keeps
  *     credential hashes in the `accounts.password` column (M1 decision D6).
@@ -61,7 +63,7 @@ export const users = sqliteTable(
     email: text("email").notNull(),
     phone: text("phone"),
     name: text("name").notNull(),
-    role: text("role", { enum: ["customer", "owner"] })
+    role: text("role", { enum: ["customer", "owner", "admin"] })
       .notNull()
       .default("customer"),
     passwordHash: text("password_hash"),
@@ -86,7 +88,7 @@ export const users = sqliteTable(
     index("users_role_idx").on(table.role),
     check(
       "users_role_check",
-      sql`${table.role} in ('customer', 'owner')`,
+      sql`${table.role} in ('customer', 'owner', 'admin')`,
     ),
   ],
 );
@@ -384,6 +386,65 @@ export const rateLimits = sqliteTable("rate_limits", {
   lastRequest: integer("last_request").notNull(),
 });
 
+/**
+ * Admin Phase 2 — per-admin panel permissions, granted exclusively by the
+ * Owner through the Admin Management API. `permissions` holds a JSON array
+ * of catalog keys ("<module>.<action>") validated at the application layer
+ * against lib/admin/permissions.ts; the default is `[]` — a newly promoted
+ * admin can see nothing until the Owner explicitly assigns permissions.
+ *
+ * The row exists only for accounts whose `users.role` is `admin`. Owners
+ * hold full access by role (no row needed); deleting the row never deletes
+ * the user (cascade only follows the user row itself).
+ */
+export const adminPermissions = sqliteTable(
+  "admin_permissions",
+  {
+    userId: text("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    permissions: text("permissions").notNull().default("[]"),
+    /* Owner who promoted this admin (snapshot of the promotion decision). */
+    grantedBy: text("granted_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    grantedAt: createdAtColumn(),
+    /* Last Owner who edited the permission set. */
+    updatedBy: text("updated_by").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    updatedAt: updatedAtColumn(),
+  },
+  (table) => [index("admin_permissions_granted_by_idx").on(table.grantedBy)],
+);
+
+/**
+ * Admin Phase 2 — immutable audit trail for every role and permission
+ * change. Rows are INSERT-only: no code path updates or deletes them, and
+ * the schema has no mutation surface. Actor/target references use
+ * `on delete set null` so the trail survives account deletion; the details
+ * JSON snapshots emails/names at event time to keep entries self-describing.
+ */
+export const adminAuditLogs = sqliteTable(
+  "admin_audit_logs",
+  {
+    id: idColumn(),
+    action: text("action").notNull(),
+    actorId: text("actor_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    targetUserId: text("target_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    details: text("details").notNull().default("{}"),
+    createdAt: createdAtColumn(),
+  },
+  (table) => [
+    index("admin_audit_logs_target_idx").on(table.targetUserId),
+    index("admin_audit_logs_created_idx").on(table.createdAt),
+  ],
+);
+
 export const usersRelations = relations(users, ({ many }) => ({
   orders: many(orders),
   robotPairings: many(robotPairings),
@@ -451,6 +512,26 @@ export const accountsRelations = relations(accounts, ({ one }) => ({
   }),
 }));
 
+export const adminPermissionsRelations = relations(adminPermissions, ({ one }) => ({
+  user: one(users, {
+    fields: [adminPermissions.userId],
+    references: [users.id],
+  }),
+}));
+
+export const adminAuditLogsRelations = relations(adminAuditLogs, ({ one }) => ({
+  actor: one(users, {
+    fields: [adminAuditLogs.actorId],
+    references: [users.id],
+    relationName: "admin_audit_logs_actor",
+  }),
+  targetUser: one(users, {
+    fields: [adminAuditLogs.targetUserId],
+    references: [users.id],
+    relationName: "admin_audit_logs_target",
+  }),
+}));
+
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Robot = typeof robots.$inferSelect;
@@ -475,3 +556,7 @@ export type Account = typeof accounts.$inferSelect;
 export type NewAccount = typeof accounts.$inferInsert;
 export type Verification = typeof verifications.$inferSelect;
 export type NewVerification = typeof verifications.$inferInsert;
+export type AdminPermissionRow = typeof adminPermissions.$inferSelect;
+export type NewAdminPermissionRow = typeof adminPermissions.$inferInsert;
+export type AdminAuditLog = typeof adminAuditLogs.$inferSelect;
+export type NewAdminAuditLog = typeof adminAuditLogs.$inferInsert;

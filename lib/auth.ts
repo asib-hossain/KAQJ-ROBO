@@ -8,6 +8,10 @@ import { admin, emailOTP } from "better-auth/plugins";
 import { adminAc, userAc } from "better-auth/plugins/admin/access";
 
 import { getDatabase } from "@/db";
+import {
+  isLastActiveOwnerActionBlocked,
+  readUserPolicyRow,
+} from "@/db/queries/admin-management";
 import { accounts, rateLimits, sessions, users, verifications } from "@/db/schema";
 import { normalizePhone } from "@/lib/auth/normalize";
 import { validateRegistration } from "@/lib/auth/validation";
@@ -38,6 +42,15 @@ import { renderTemplate } from "@/lib/email/templates";
 
 const SEVEN_DAYS_SECONDS = 60 * 60 * 24 * 7;
 const ONE_DAY_SECONDS = 60 * 60 * 24;
+
+/**
+ * Admin Phase 2 — Better Auth admin endpoints that can remove an Owner from
+ * the platform. The before-hook below guards them so the LAST ACTIVE Owner
+ * can never be demoted, banned or removed, no matter which owner-only
+ * surface is used (the Admin Management API additionally refuses owner rows
+ * by construction).
+ */
+const OWNER_GUARD_PATHS = new Set(["/admin/set-role", "/admin/ban-user", "/admin/remove-user"]);
 
 /**
  * Email verification policy. The 6-digit code expires together with the
@@ -307,6 +320,12 @@ function buildAuth() {
       roles: {
         owner: adminAc,
         customer: userAc,
+        /* Admin Phase 2: the `admin` role holds NO Better Auth admin
+         * statements (userAc) and is NOT in adminRoles, so Better Auth's own
+         * admin endpoints stay owner-only. Admin panel capabilities are
+         * resolved exclusively by our server layer (lib/auth/authorize.ts +
+         * admin_permissions), never by this plugin. */
+        admin: userAc,
       },
     }),
     /* 6-digit email verification code — the ONLY verification path for
@@ -375,6 +394,49 @@ function buildAuth() {
 
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
+      /* Admin Phase 2 — last-active-Owner protection + verified-promotion
+       * rule on Better Auth admin endpoints. This guard is purely additive:
+       * it never touches the sign-in/OTP/session paths and only ever denies,
+       * so existing authentication behavior is unchanged.
+       *
+       * - set-role: blocking a demotion (or ban/removal below) of the LAST
+       *   active Owner enforces "the last active Owner cannot be removed or
+       *   demoted"; granting `owner` stays an explicit Owner provisioning
+       *   power (parity with scripts/provision-owner.mjs).
+       * - set-role → `admin`: the target must have a verified email — the
+       *   same promotion precondition the Admin Management API enforces.
+       */
+      if (OWNER_GUARD_PATHS.has(ctx.path)) {
+        const body = ctx.body as Record<string, unknown> | undefined;
+        const targetId = typeof body?.userId === "string" ? body.userId : "";
+        if (targetId) {
+          const denial = (code: string) =>
+            new APIError("FORBIDDEN", {
+              message: code,
+              code,
+            });
+
+          if (ctx.path === "/admin/set-role") {
+            const newRole = typeof body?.role === "string" ? body.role : null;
+            if (
+              newRole &&
+              newRole !== "owner" &&
+              (await isLastActiveOwnerActionBlocked(getDatabase(), targetId))
+            ) {
+              throw denial("last_active_owner_protected");
+            }
+            if (newRole === "admin") {
+              const target = await readUserPolicyRow(getDatabase(), targetId);
+              if (target && !target.emailVerified) {
+                throw denial("target_email_not_verified");
+              }
+            }
+          } else if (await isLastActiveOwnerActionBlocked(getDatabase(), targetId)) {
+            throw denial("last_active_owner_protected");
+          }
+        }
+      }
+
       /* Server-side registration validation (Owner Section 3 rule 1):
        * all required fields, formats and normalization enforced here. */
       if (ctx.path === "/sign-up/email") {

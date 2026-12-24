@@ -7,20 +7,23 @@ import {
   listHardwareProfiles,
   parseCreatePayload,
 } from "@/db/queries/hardware-profiles";
-import { requireOwner } from "@/lib/api-owner-guard";
-import { resolveOwnerDecision } from "@/lib/auth/authorize";
+import { requirePanelPermission } from "@/lib/api-owner-guard";
+import { resolvePanelPermissionDecision } from "@/lib/auth/authorize";
 
 export const dynamic = "force-dynamic";
 
 /**
- * Hardware profiles collection (owner data — Priority-1 Turso integration
- * surface). Every handler is behind the owner guard and therefore returns
- * 401 until the auth milestone connects a real authentication provider.
+ * Hardware profiles collection (Admin Panel data — Priority-1 Turso
+ * integration surface). Authorization (Admin Phase 2): the Owner passes
+ * unconditionally; an `admin` passes only with the corresponding panel
+ * permission (hardwareProfiles.view / .create), resolved from
+ * admin_permissions in the database on every request; every other caller
+ * receives the same fail-closed 401/403 contract as before.
  */
 
 /** GET /api/hardware-profiles — list all hardware profiles. */
 export async function GET() {
-  const denial = await requireOwner();
+  const denial = await requirePanelPermission("hardwareProfiles.view");
   if (denial) return denial;
 
   try {
@@ -38,13 +41,15 @@ export async function GET() {
 /**
  * POST /api/hardware-profiles — create a hardware profile from validated JSON.
  *
- * Attribution is decided server-side: the stored `createdBy` always comes
- * from the authenticated Owner's verified identity (the authorization
- * decision below), never from the request body. Client-supplied `createdBy`
- * is ignored outright — it can influence neither validation nor persistence.
+ * Authorization (Admin Phase 2): Owner, or an admin holding the
+ * `hardwareProfiles.create` permission. Attribution is decided server-side:
+ * the stored `createdBy` always comes from the authenticated caller's
+ * verified identity (the authorization decision below), never from the
+ * request body. Client-supplied `createdBy` is ignored outright — it can
+ * influence neither validation nor persistence.
  */
 export async function POST(request: Request) {
-  const decision = await resolveOwnerDecision();
+  const decision = await resolvePanelPermissionDecision("hardwareProfiles.create");
   if (!decision.allow) {
     /* Mirrors requireOwner()'s fail-closed denial responses exactly — same
      * body shape, messages and status codes as lib/api-owner-guard.ts. */
@@ -53,7 +58,7 @@ export async function POST(request: Request) {
         error: decision.code,
         message:
           decision.status === 401
-            ? "Authentication required. Sign in as the owner to use this endpoint."
+            ? "Authentication required. Sign in to use this endpoint."
             : "You do not have permission to access this resource.",
       },
       { status: decision.status },
