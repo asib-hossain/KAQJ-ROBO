@@ -55,6 +55,8 @@ const ACTION_LABELS: Record<string, { en: string; bn: string }> = {
   admin_revoked: { en: "Admin access revoked", bn: "অ্যাডমিন অ্যাক্সেস বাতিল" },
   admin_suspended: { en: "Admin suspended", bn: "অ্যাডমিন সাসপেন্ডেড" },
   admin_unsuspended: { en: "Admin unsuspended", bn: "সাসপেনশন তুলে নেওয়া হয়েছে" },
+  owner_bootstrap_completed: { en: "Owner bootstrap completed", bn: "ওনার বুটস্ট্র্যাপ সম্পন্ন হয়েছে" },
+  owner_bootstrap_refused: { en: "Owner bootstrap refused", bn: "ওনার বুটস্ট্র্যাপ প্রত্যাখ্যাত হয়েছে" },
 };
 
 const en = {
