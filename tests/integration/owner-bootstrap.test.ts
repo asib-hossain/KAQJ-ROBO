@@ -1,7 +1,18 @@
+import { createClient } from "@libsql/client";
+import { and } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/libsql";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Auth } from "@/lib/auth";
 import * as bootstrapRoute from "@/app/api/owner-bootstrap/route";
+import { getDatabase, type Database } from "@/db";
+import {
+  enforceOwnerBootstrapRateLimit,
+  ownerPromotionGuardConditions,
+  runOwnerBootstrap,
+} from "@/db/queries/owner-bootstrap";
+import * as schemaModule from "@/db/schema";
+import { users } from "@/db/schema";
+import type { Auth } from "@/lib/auth";
 
 /**
  * ENV-based Owner Bootstrap integration suite — drives the REAL route
@@ -68,13 +79,29 @@ let requestCounter = 0;
 function bootstrapRequest(input?: {
   secret?: string | null;
   ip?: string;
+  /** Fake spoofed XFF value sent alongside the trusted header. */
+  spoofedXff?: string;
+  /** Overrides the trusted platform header name (defaults to x-real-ip). */
+  ipHeader?: "x-real-ip" | "x-vercel-forwarded-for" | "none";
+  /** Second platform header carrying a DIFFERENT value (priority tests). */
+  realIpFallback?: string;
   body?: unknown;
 }): Request {
   requestCounter += 1;
   const headers: Record<string, string> = {
-    "x-forwarded-for": input?.ip ?? `10.7.0.${requestCounter}`,
     "content-type": "application/json",
   };
+  if (input?.spoofedXff !== undefined) {
+    headers["x-forwarded-for"] = input.spoofedXff;
+  }
+  const ip = input?.ip ?? `10.7.0.${requestCounter}`;
+  const headerName = input?.ipHeader ?? "x-real-ip";
+  if (headerName !== "none") {
+    headers[headerName] = ip;
+  }
+  if (input?.realIpFallback !== undefined) {
+    headers["x-real-ip"] = input.realIpFallback;
+  }
   if (input?.secret !== null) {
     headers["x-owner-bootstrap-secret"] = input?.secret ?? STRONG_SECRET;
   }
@@ -520,6 +547,474 @@ describe("owner bootstrap — integration (env-based, one-time)", () => {
     });
     expect(Number((row.rows[0] as Record<string, unknown>).count)).toBe(1);
 
+    await clearBootstrapRateLimits();
+  });
+
+  it("B15: a spoofed x-forwarded-for can neither rotate the rate-limit key nor bypass the cap", async () => {
+    arm();
+    const trustedIp = "10.9.1.1";
+    /* Five probes, each with a DIFFERENT spoofed XFF value — the limiter
+     * must key them all to the platform-provided trusted header. */
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await post({
+        secret: `wrong-${attempt}`,
+        ip: trustedIp,
+        spoofedXff: `1.2.3.${attempt}`,
+      });
+      expect(response.status).toBe(401);
+    }
+    /* Sixth attempt from the same trusted IP → capped, despite a fresh
+     * spoofed XFF value on every request. */
+    const capped = await post({ ip: trustedIp, spoofedXff: "1.2.3.99" });
+    expect(capped.status).toBe(429);
+    expect((await bodyOf(capped)).error).toBe("rate_limited");
+
+    /* A different trusted IP is unaffected — the key never came from XFF. */
+    const otherIp = await post({ ip: "10.9.1.2", secret: "wrong-too" });
+    expect(otherIp.status).toBe(401);
+
+    await clearBootstrapRateLimits();
+  });
+
+  it("B16: x-vercel-forwarded-for wins over x-real-ip as the rate-limit key", async () => {
+    arm();
+    const vercelIp = "10.9.2.1";
+    const edgeIp = "10.9.2.2";
+    /* Both platform headers present with DIFFERENT values on every probe —
+     * only the vercel one may become the key. */
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await post({
+        secret: `wrong-${attempt}`,
+        ip: vercelIp,
+        ipHeader: "x-vercel-forwarded-for",
+        realIpFallback: edgeIp,
+      });
+      expect(response.status).toBe(401);
+    }
+    /* The vercel-header bucket is capped. */
+    const capped = await post({
+      ip: vercelIp,
+      ipHeader: "x-vercel-forwarded-for",
+    });
+    expect(capped.status).toBe(429);
+    /* ...while the x-real-ip value was never used as a key. */
+    const viaEdge = await post({ ip: edgeIp, secret: "wrong-again" });
+    expect(viaEdge.status).toBe(401);
+
+    await clearBootstrapRateLimits();
+  });
+
+  it("B17: with no trusted platform header every caller shares one bounded bucket", async () => {
+    arm();
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await post({
+        secret: `wrong-${attempt}`,
+        ipHeader: "none",
+        spoofedXff: `9.9.9.${attempt}`,
+      });
+      expect(response.status).toBe(401);
+    }
+    /* Even a fresh spoofed XFF cannot escape the shared "unknown" bucket. */
+    const capped = await post({ ipHeader: "none", spoofedXff: "9.9.9.99" });
+    expect(capped.status).toBe(429);
+    expect(Number(capped.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+
+    await clearBootstrapRateLimits();
+  });
+});
+
+describe("owner bootstrap — TOCTOU + concurrency hardening", () => {
+  /**
+   * Race-condition coverage for the review findings: every precondition is
+   * re-validated INSIDE the promotion transaction on a freshly read row, and
+   * the final UPDATE re-encodes all conditions in its WHERE clause.
+   *
+   * `withMidFlightMutation` simulates an attacker-or-operator write COMMITTED
+   * on a second database connection exactly between the pre-transaction
+   * lookup and the promotion transaction (the TOCTOU window), by hooking the
+   * `transaction` entry point of the drizzle instance the query layer uses.
+   */
+  beforeEach(async () => {
+    disarm();
+    await resetBootstrapState();
+    await clearBootstrapRateLimits();
+    /* The first describe may have promoted the target account (B12/B11);
+     * every race test below provisions it fresh through the real API. */
+    await scratch.execute({
+      sql: "DELETE FROM users WHERE email = ?",
+      args: [TARGET_EMAIL],
+    });
+  });
+
+  type AnyTx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+  function withMidFlightMutation(
+    db: Database,
+    mutation: () => Promise<void>,
+  ): Database {
+    const bound = db.transaction.bind(db);
+    const proxy = Object.create(db) as Database;
+    proxy.transaction = ((fn: (tx: AnyTx) => Promise<unknown>) =>
+      mutation().then(() =>
+        bound(fn),
+      ) as unknown) as Database["transaction"];
+    return proxy;
+  }
+
+  const CANONICAL_TARGET_PHONE = "+8801712345678";
+
+  async function provisionTarget(phone: string): Promise<void> {
+    await provisionVerifiedCustomer(TARGET_EMAIL, phone);
+    arm();
+  }
+
+  it("C01: a suspension committed in the TOCTOU window refuses inside the transaction", async () => {
+    await provisionTarget(TARGET_PHONE);
+    const db = getDatabase();
+    const raceDb = withMidFlightMutation(db, async () => {
+      await scratch.execute({
+        sql: "UPDATE users SET banned = 1 WHERE email = ?",
+        args: [TARGET_EMAIL],
+      });
+    });
+
+    const before = (await auditRows("owner_bootstrap_refused")).length;
+    const outcome = await runOwnerBootstrap(raceDb, {
+      ownerEmail: TARGET_EMAIL,
+      ownerPhone: CANONICAL_TARGET_PHONE,
+    });
+
+    expect(outcome).toEqual({ status: "refused", reason: "target_suspended" });
+    expect(await roleFor(TARGET_EMAIL)).toBe("customer");
+    expect(await completedFlagValue()).toBeNull();
+    const rows = await auditRows("owner_bootstrap_refused");
+    expect(rows.length).toBe(before + 1);
+    expect(JSON.parse(rows[rows.length - 1].details as string).reason).toBe(
+      "target_suspended",
+    );
+  });
+
+  it("C02: a phone change committed in the TOCTOU window refuses inside the transaction", async () => {
+    await provisionTarget(TARGET_PHONE);
+    const db = getDatabase();
+    const raceDb = withMidFlightMutation(db, async () => {
+      await scratch.execute({
+        sql: "UPDATE users SET phone = '+8801799999999' WHERE email = ?",
+        args: [TARGET_EMAIL],
+      });
+    });
+
+    const before = (await auditRows("owner_bootstrap_refused")).length;
+    const outcome = await runOwnerBootstrap(raceDb, {
+      ownerEmail: TARGET_EMAIL,
+      ownerPhone: CANONICAL_TARGET_PHONE,
+    });
+
+    expect(outcome).toEqual({ status: "refused", reason: "phone_mismatch" });
+    expect(await roleFor(TARGET_EMAIL)).toBe("customer");
+    const rows = await auditRows("owner_bootstrap_refused");
+    expect(rows.length).toBe(before + 1);
+    expect(JSON.parse(rows[rows.length - 1].details as string).reason).toBe(
+      "phone_mismatch",
+    );
+  });
+
+  it("C03: a role change committed in the TOCTOU window refuses inside the transaction", async () => {
+    await provisionTarget(TARGET_PHONE);
+    const db = getDatabase();
+    const raceDb = withMidFlightMutation(db, async () => {
+      await scratch.execute({
+        sql: "UPDATE users SET role = 'admin' WHERE email = ?",
+        args: [TARGET_EMAIL],
+      });
+    });
+
+    const outcome = await runOwnerBootstrap(raceDb, {
+      ownerEmail: TARGET_EMAIL,
+      ownerPhone: CANONICAL_TARGET_PHONE,
+    });
+
+    expect(outcome).toEqual({
+      status: "refused",
+      reason: "target_not_customer",
+    });
+    expect(await roleFor(TARGET_EMAIL)).toBe("admin");
+    expect(await completedFlagValue()).toBeNull();
+  });
+
+  it("C04: un-verifying the email in the TOCTOU window refuses inside the transaction", async () => {
+    await provisionTarget(TARGET_PHONE);
+    const db = getDatabase();
+    const raceDb = withMidFlightMutation(db, async () => {
+      await scratch.execute({
+        sql: "UPDATE users SET email_verified = 0 WHERE email = ?",
+        args: [TARGET_EMAIL],
+      });
+    });
+
+    const outcome = await runOwnerBootstrap(raceDb, {
+      ownerEmail: TARGET_EMAIL,
+      ownerPhone: CANONICAL_TARGET_PHONE,
+    });
+
+    expect(outcome).toEqual({
+      status: "refused",
+      reason: "email_not_verified",
+    });
+    expect(await roleFor(TARGET_EMAIL)).toBe("customer");
+    expect(await completedFlagValue()).toBeNull();
+  });
+
+  it("C05: an account deleted in the TOCTOU window refuses inside the transaction", async () => {
+    await provisionTarget(TARGET_PHONE);
+    const db = getDatabase();
+    const raceDb = withMidFlightMutation(db, async () => {
+      await scratch.execute({
+        sql: "DELETE FROM users WHERE email = ?",
+        args: [TARGET_EMAIL],
+      });
+    });
+
+    const before = (await auditRows("owner_bootstrap_refused")).length;
+    const outcome = await runOwnerBootstrap(raceDb, {
+      ownerEmail: TARGET_EMAIL,
+      ownerPhone: CANONICAL_TARGET_PHONE,
+    });
+
+    expect(outcome).toEqual({ status: "refused", reason: "account_not_found" });
+    const rows = await auditRows("owner_bootstrap_refused");
+    expect(rows.length).toBe(before + 1);
+    expect(JSON.parse(rows[rows.length - 1].details as string).reason).toBe(
+      "account_not_found",
+    );
+    expect(await completedFlagValue()).toBeNull();
+  });
+
+  it("C06: a concurrent promotion winning the race answers already_owner and never double-promotes", async () => {
+    await provisionTarget(TARGET_PHONE);
+    const db = getDatabase();
+    const raceDb = withMidFlightMutation(db, async () => {
+      /* The "concurrent" bootstrap already promoted the account and wrote
+       * its flag — this invocation must classify, not promote again. */
+      await scratch.execute({
+        sql: "UPDATE users SET role = 'owner' WHERE email = ?",
+        args: [TARGET_EMAIL],
+      });
+    });
+
+    const outcome = await runOwnerBootstrap(raceDb, {
+      ownerEmail: TARGET_EMAIL,
+      ownerPhone: CANONICAL_TARGET_PHONE,
+    });
+
+    expect(outcome).toEqual({ status: "already_owner" });
+    expect(await roleFor(TARGET_EMAIL)).toBe("owner");
+    expect(await completedFlagValue()).not.toBeNull();
+
+    const completed = await auditRows("owner_bootstrap_completed");
+    expect(completed.length).toBe(1);
+    expect(JSON.parse(completed[0].details as string).status).toBe(
+      "already_owner",
+    );
+    expect((await auditRows("owner_bootstrap_refused")).length).toBe(0);
+
+    /* Restore the pristine state for the tests below. */
+    await scratch.execute({
+      sql: "UPDATE users SET role = 'customer' WHERE email = ?",
+      args: [TARGET_EMAIL],
+    });
+  });
+
+  it("C07: an expired ban no longer counts as suspended (promotion succeeds)", async () => {
+    await provisionTarget(TARGET_PHONE);
+    const past = Math.floor(Date.now() / 1000) - 3600;
+    await scratch.execute({
+      sql: "UPDATE users SET banned = 1, ban_expires = ? WHERE email = ?",
+      args: [past, TARGET_EMAIL],
+    });
+
+    const db = getDatabase();
+    const outcome = await runOwnerBootstrap(db, {
+      ownerEmail: TARGET_EMAIL,
+      ownerPhone: CANONICAL_TARGET_PHONE,
+    });
+
+    expect(outcome.status).toBe("promoted");
+    expect(await roleFor(TARGET_EMAIL)).toBe("owner");
+    expect(await completedFlagValue()).not.toBeNull();
+
+    /* Restore the pristine state for the tests below. */
+    await resetBootstrapState();
+    await scratch.execute({
+      sql: "UPDATE users SET role = 'customer' WHERE email = ?",
+      args: [TARGET_EMAIL],
+    });
+  });
+
+  it("C08: a future ban still counts as suspended (promotion refused)", async () => {
+    await provisionTarget(TARGET_PHONE);
+    const future = Math.floor(Date.now() / 1000) + 3600;
+    await scratch.execute({
+      sql: "UPDATE users SET banned = 1, ban_expires = ? WHERE email = ?",
+      args: [future, TARGET_EMAIL],
+    });
+
+    const db = getDatabase();
+    const outcome = await runOwnerBootstrap(db, {
+      ownerEmail: TARGET_EMAIL,
+      ownerPhone: CANONICAL_TARGET_PHONE,
+    });
+
+    expect(outcome).toEqual({ status: "refused", reason: "target_suspended" });
+    expect(await roleFor(TARGET_EMAIL)).toBe("customer");
+  });
+
+  it("C09: the promotion UPDATE's WHERE clause refuses every non-conforming row state", async () => {
+    /* Contract test for the engine-enforced guard: the EXACT production
+     * conditions (ownerPromotionGuardConditions) are executed against every
+     * adversarial row state — each must affect 0 rows. A distinct phone
+     * keeps the guard rows independent of the target account's. */
+    const now = new Date();
+    const guardEmail = "guard@bootstrap.test";
+    const guardPhone = "01712345691"; // canonical: +8801712345691
+    const guardInput = {
+      ownerEmail: guardEmail,
+      ownerPhone: "+8801712345691",
+    };
+
+    /* Every mutation is scoped to the guard row — some columns are UNIQUE,
+     * so an unscoped UPDATE would collide with other users' rows. */
+    const states: Array<{
+      name: string;
+      mutate: string;
+      args?: unknown[];
+    }> = [
+      {
+        name: "suspended (indefinite)",
+        mutate: "UPDATE users SET banned = 1 WHERE email = 'guard@bootstrap.test'",
+      },
+      {
+        name: "suspended (future ban expiry)",
+        mutate:
+          "UPDATE users SET banned = 1, ban_expires = ? WHERE email = 'guard@bootstrap.test'",
+        args: [Math.floor(now.getTime() / 1000) + 600],
+      },
+      {
+        name: "phone changed",
+        mutate:
+          "UPDATE users SET phone = '+8801700999999' WHERE email = 'guard@bootstrap.test'",
+      },
+      {
+        name: "un-verified email",
+        mutate:
+          "UPDATE users SET email_verified = 0 WHERE email = 'guard@bootstrap.test'",
+      },
+      {
+        name: "role escalated to admin",
+        mutate:
+          "UPDATE users SET role = 'admin' WHERE email = 'guard@bootstrap.test'",
+      },
+      {
+        name: "identity moved to another email",
+        mutate:
+          "UPDATE users SET email = 'moved@bootstrap.test' WHERE email = 'guard@bootstrap.test'",
+      },
+    ];
+
+    for (const state of states) {
+      await provisionVerifiedCustomer(guardEmail, guardPhone);
+      const id = await userIdFor(guardEmail);
+      await scratch.execute({
+        sql: state.mutate,
+        args: (state.args ?? []) as never[],
+      });
+
+      const attempted = await getDatabase()
+        .update(users)
+        .set({ role: "owner", updatedAt: now })
+        .where(
+          and(...ownerPromotionGuardConditions(id, guardInput, now)),
+        )
+        .returning({ id: users.id });
+
+      expect(attempted.length).toBe(0);
+      await scratch.execute({
+        sql: "DELETE FROM users WHERE email IN ('guard@bootstrap.test', 'moved@bootstrap.test')",
+      });
+    }
+
+    /* The conforming state updates EXACTLY one row. */
+    await provisionVerifiedCustomer(guardEmail, guardPhone);
+    const id = await userIdFor(guardEmail);
+    const promoted = await getDatabase()
+      .update(users)
+      .set({ role: "owner", updatedAt: now })
+      .where(and(...ownerPromotionGuardConditions(id, guardInput, now)))
+      .returning({ id: users.id });
+    expect(promoted.length).toBe(1);
+    expect(promoted[0].id).toBe(id);
+    expect(await roleFor(guardEmail)).toBe("owner");
+  });
+
+  it("C10: concurrent rate-limit calls on one connection never lose updates or collide", async () => {
+    const db = getDatabase();
+    const id = "10.11.11.11";
+    const base = Date.now();
+
+    const verdicts = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        enforceOwnerBootstrapRateLimit(db, id, base + i),
+      ),
+    );
+
+    const ok = verdicts.filter((v) => v.ok).length;
+    const blocked = verdicts.filter((v) => !v.ok).length;
+    expect(ok).toBe(5);
+    expect(blocked).toBe(7);
+    for (const verdict of verdicts) {
+      if (!verdict.ok) expect(verdict.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+    }
+
+    /* Blocked attempts leave the row untouched: the count is exactly the
+     * number of admitted attempts. */
+    const row = await scratch.execute({
+      sql: "SELECT count, last_request FROM rate_limits WHERE key = ?",
+      args: [`${id}|/api/owner-bootstrap`],
+    });
+    expect(Number((row.rows[0] as Record<string, unknown>).count)).toBe(5);
+
+    await clearBootstrapRateLimits();
+  });
+
+  it("C11: concurrent rate-limit calls across two connections agree on the cap", async () => {
+    const dbA = getDatabase();
+    /* A SECOND connection on the same scratch file — real cross-connection
+     * contention, not just interleaved statements on one client. */
+    const clientB = createClient({ url: process.env.DATABASE_URL ?? "" });
+    const dbB = drizzle(clientB, { schema: schemaModule });
+
+    const id = "10.12.12.12";
+    const base = Date.now();
+    const verdicts = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        enforceOwnerBootstrapRateLimit(
+          (i % 2 === 0 ? dbA : dbB) as Database,
+          id,
+          base + i,
+        ),
+      ),
+    );
+
+    const ok = verdicts.filter((v) => v.ok).length;
+    expect(ok).toBe(5);
+    expect(verdicts.length - ok).toBe(7);
+    for (const verdict of verdicts) {
+      if (!verdict.ok) {
+        expect(verdict.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+      }
+    }
+
+    await clientB.close();
     await clearBootstrapRateLimits();
   });
 });
