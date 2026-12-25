@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, isNotNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 
 import { maskEmail } from "@/lib/owner-bootstrap";
 
@@ -25,8 +25,13 @@ import {
  *   OWNER_PHONE (both from server env — no identity from any request);
  * - the email must be verified (the OTP flow remains the gate — never bypassed);
  * - the current role must be `customer`;
- * - the promotion is a single-row scoped UPDATE
- *   (`WHERE id = ? AND role = 'customer'`, exactly like the script);
+ * - the promotion is a single-row scoped UPDATE whose WHERE clause re-encodes
+ *   EVERY precondition (id + email + phone + verified + customer + not
+ *   suspended) — the database engine is the final enforcement point;
+ * - all preconditions are re-validated on a fresh read INSIDE the promotion
+ *   transaction (BEGIN IMMEDIATE via @libsql/client's default "write" mode),
+ *   so a concurrent profile update, suspension or role change can never slip
+ *   between "validated" and "promoted" (TOCTOU-proof);
  * - the outcome is recorded in the immutable `admin_audit_logs` trail, and
  * - the operation is idempotent and DISABLES itself after success via a
  *   `site_settings` flag (plus the role guard): once completed, every later
@@ -79,6 +84,41 @@ export type OwnerBootstrapInput = {
   ownerPhone: string;
 };
 
+/**
+ * Engine-enforced WHERE conditions of the promotion UPDATE — the final,
+ * authoritative re-check that runs ATOMICALLY against the row at write time,
+ * no matter what any TypeScript battery saw earlier:
+ *
+ * - the exact row read moments earlier (`id`), addressed by the CONFIGURED
+ *   email (a moved identity is never promoted);
+ * - exact configured email AND canonical phone;
+ * - `email_verified = 1`;
+ * - `role = 'customer'` (the script's original guard);
+ * - not actively suspended: `banned = 0` OR an expired ban
+ *   (`ban_expires IS NOT NULL AND ban_expires <= now`; `ban_expires` is a
+ *   seconds-precision epoch column, matching the TypeScript suspension rule).
+ *
+ * Exported so the contract tests execute THIS EXACT clause (single source of
+ * truth) against every adversarial row state.
+ */
+export function ownerPromotionGuardConditions(
+  freshId: string,
+  input: OwnerBootstrapInput,
+  now: Date,
+): Array<SQL | undefined> {
+  return [
+    eq(users.id, freshId),
+    eq(users.email, input.ownerEmail),
+    eq(users.phone, input.ownerPhone),
+    eq(users.emailVerified, true),
+    eq(users.role, "customer"),
+    or(
+      eq(users.banned, false),
+      and(isNotNull(users.banExpires), lte(users.banExpires, now)),
+    ),
+  ];
+}
+
 type OwnerBootstrapOptions = {
   /** Injectable clock (tests); defaults to the current time. */
   now?: Date;
@@ -105,10 +145,18 @@ export async function readOwnerBootstrapCompletedAt(
 /* ------------------------------------------------------------------ */
 
 /**
- * Sliding-window attempt bound for one client identifier. The counter and
- * timestamp are updated on EVERY attempt (blocked ones included) so repeated
- * probing cannot outpace the window. Identifiers are IPs resolved by the
- * route layer; the key namespace is distinct from Better Auth's.
+ * Sliding-window attempt bound for one client identifier. Identifiers are
+ * platform-verified client IPs resolved by the route layer; the key
+ * namespace is distinct from Better Auth's.
+ *
+ * Concurrency: the whole decision is ONE atomic upsert statement. The
+ * counter is incremented from the STORED value inside the statement, so
+ * concurrent requests can never lose an update (read-then-write), collide
+ * on the unique key (plain INSERT), or double-count. The `setWhere` leaves
+ * the row untouched once the cap is reached inside the window — an empty
+ * RETURNING therefore signals "blocked", and the preserved `last_request`
+ * marks the start of the window for the retry-after computation. The
+ * counter restarts on the first request after the window expires.
  */
 export async function enforceOwnerBootstrapRateLimit(
   db: Database,
@@ -116,49 +164,48 @@ export async function enforceOwnerBootstrapRateLimit(
   now: number,
 ): Promise<{ ok: true } | { ok: false; retryAfterSeconds: number }> {
   const key = `${identifier}|${OWNER_BOOTSTRAP_RATE_LIMIT_KEY}`;
+  const windowMs = OWNER_BOOTSTRAP_RATE_LIMIT_WINDOW_MS;
+  const maxAttempts = OWNER_BOOTSTRAP_RATE_LIMIT_MAX_ATTEMPTS;
 
-  return db.transaction(async (tx) => {
-    const [row] = await tx
-      .select()
+  const [row] = await db
+    .insert(rateLimits)
+    .values({ key, count: 1, lastRequest: now })
+    .onConflictDoUpdate({
+      target: rateLimits.key,
+      set: {
+        count: sql`CASE WHEN ${now} - ${rateLimits.lastRequest} >= ${windowMs} THEN 1 ELSE ${rateLimits.count} + 1 END`,
+        lastRequest: now,
+      },
+      /* Touch the row only while the window expired (reset) or the caller
+       * is still under the cap. Once the cap is reached inside the window
+       * this WHERE fails, the row keeps its old last_request, and RETURNING
+       * emits nothing — which is the blocked verdict below. */
+      setWhere: or(
+        sql`${now} - ${rateLimits.lastRequest} >= ${windowMs}`,
+        sql`${rateLimits.count} < ${maxAttempts}`,
+      ),
+    })
+    .returning({ count: rateLimits.count });
+
+  /* Updated rows always report a count <= maxAttempts here; a missing row
+   * means the DO UPDATE was skipped → cap reached, window still open. */
+  if (!row || row.count > maxAttempts) {
+    const [existing] = await db
+      .select({ lastRequest: rateLimits.lastRequest })
       .from(rateLimits)
       .where(eq(rateLimits.key, key))
       .limit(1);
+    const windowStart = existing?.lastRequest ?? now;
+    return {
+      ok: false,
+      retryAfterSeconds: Math.max(
+        1,
+        Math.ceil((windowMs - (now - windowStart)) / 1000),
+      ),
+    };
+  }
 
-    if (!row) {
-      await tx
-        .insert(rateLimits)
-        .values({ key, count: 1, lastRequest: now });
-      return { ok: true as const };
-    }
-
-    const elapsed = now - row.lastRequest;
-
-    if (elapsed >= OWNER_BOOTSTRAP_RATE_LIMIT_WINDOW_MS) {
-      /* Window expired — restart the counter. */
-      await tx
-        .update(rateLimits)
-        .set({ count: 1, lastRequest: now })
-        .where(eq(rateLimits.key, key));
-      return { ok: true as const };
-    }
-
-    await tx
-      .update(rateLimits)
-      .set({ count: row.count + 1, lastRequest: now })
-      .where(eq(rateLimits.key, key));
-
-    if (row.count >= OWNER_BOOTSTRAP_RATE_LIMIT_MAX_ATTEMPTS) {
-      return {
-        ok: false as const,
-        retryAfterSeconds: Math.max(
-          1,
-          Math.ceil((OWNER_BOOTSTRAP_RATE_LIMIT_WINDOW_MS - elapsed) / 1000),
-        ),
-      };
-    }
-
-    return { ok: true as const };
-  });
+  return { ok: true };
 }
 
 /* ------------------------------------------------------------------ */
@@ -230,12 +277,17 @@ async function ensureCompletedFlag(
       .limit(1);
     if (existing.length > 0) return;
 
-    await tx.insert(siteSettings).values({
-      key: OWNER_BOOTSTRAP_SETTINGS_KEY,
-      value: now.toISOString(),
-      description: OWNER_BOOTSTRAP_SETTINGS_DESCRIPTION,
-      updatedBy: target.id,
-    });
+    await tx
+      .insert(siteSettings)
+      .values({
+        key: OWNER_BOOTSTRAP_SETTINGS_KEY,
+        value: now.toISOString(),
+        description: OWNER_BOOTSTRAP_SETTINGS_DESCRIPTION,
+        updatedBy: target.id,
+      })
+      /* A concurrent already-owner invocation could have healed the flag
+       * between our check and this insert — never crash on the PK. */
+      .onConflictDoNothing({ target: siteSettings.key });
     await tx.insert(adminAuditLogs).values({
       action: ADMIN_AUDIT_ACTIONS.ownerBootstrapCompleted,
       actorId: target.id,
@@ -254,7 +306,16 @@ async function ensureCompletedFlag(
 /**
  * Runs the full bootstrap battery and, when every precondition holds,
  * promotes the configured account to `owner` inside ONE transaction:
- * scoped role update + immutable audit row + disable flag.
+ * fresh re-validation of every precondition + scoped role update + immutable
+ * audit row + disable flag.
+ *
+ * TOCTOU hardening: the pre-transaction battery (steps 2–6) only classifies
+ * and audits the friendly refusal reasons; INSIDE the transaction every
+ * precondition is re-validated against a freshly read row, and the final
+ * UPDATE re-encodes all of them in its WHERE clause. A concurrent profile
+ * update, suspension, role change or deletion can therefore never slip
+ * between "validated" and "promoted" — the database engine refuses the
+ * write itself.
  *
  * Idempotency: the disable flag (checked first) and the
  * `role = 'customer'` guard in the UPDATE make re-execution impossible —
@@ -348,12 +409,137 @@ export async function runOwnerBootstrap(
     return { status: "refused", reason: "target_suspended" };
   }
 
-  /* 7. Atomic promotion: other-owner guard + scoped UPDATE + audit + flag. */
+  /* 7. Atomic promotion. @libsql/client transactions run in "write" mode
+   * (BEGIN IMMEDIATE) — the write lock is held from the start, so the fresh
+   * read below sees the latest committed state and no concurrent writer can
+   * interleave between the re-validation and the UPDATE. The WHERE clause of
+   * the UPDATE is the final, engine-enforced re-check regardless. */
   return db.transaction(async (tx): Promise<OwnerBootstrapOutcome> => {
+    /* Re-read by the CONFIGURED email — whoever matches the configuration
+     * NOW is the candidate; the pre-transaction lookup is never trusted
+     * past the classification step. */
+    const [fresh] = await tx
+      .select()
+      .from(users)
+      .where(eq(users.email, input.ownerEmail))
+      .limit(1);
+
+    if (!fresh) {
+      /* The account vanished between the lookup and the transaction. */
+      await tx
+        .insert(adminAuditLogs)
+        .values(
+          refusalAuditValues({
+            reason: "account_not_found",
+            now,
+            configuredEmail: input.ownerEmail,
+            target: null,
+          }),
+        );
+      return { status: "refused", reason: "account_not_found" };
+    }
+
+    /* Already the owner (concurrent promotion won, or the role was set by
+     * another mechanism): heal a missing flag exactly like the pre-transaction
+     * path — flag + `status: "already_owner"` audit — and never promote twice. */
+    if (fresh.role === "owner") {
+      const [flag] = await tx
+        .select({ key: siteSettings.key })
+        .from(siteSettings)
+        .where(eq(siteSettings.key, OWNER_BOOTSTRAP_SETTINGS_KEY))
+        .limit(1);
+      if (!flag) {
+        await tx
+          .insert(siteSettings)
+          .values({
+            key: OWNER_BOOTSTRAP_SETTINGS_KEY,
+            value: now.toISOString(),
+            description: OWNER_BOOTSTRAP_SETTINGS_DESCRIPTION,
+            updatedBy: fresh.id,
+          })
+          .onConflictDoNothing({ target: siteSettings.key });
+        await tx.insert(adminAuditLogs).values({
+          action: ADMIN_AUDIT_ACTIONS.ownerBootstrapCompleted,
+          actorId: fresh.id,
+          targetUserId: fresh.id,
+          details: JSON.stringify({
+            targetEmail: fresh.email,
+            targetName: fresh.name,
+            actorEmail: fresh.email,
+            status: "already_owner",
+            mechanism: OWNER_BOOTSTRAP_MECHANISM,
+          }),
+        });
+      }
+      return { status: "already_owner" };
+    }
+
+    /* --- Re-validation of every precondition on the fresh row. ---------- */
+    if (fresh.role !== "customer") {
+      await tx
+        .insert(adminAuditLogs)
+        .values(
+          refusalAuditValues({
+            reason: "target_not_customer",
+            now,
+            configuredEmail: input.ownerEmail,
+            target: fresh,
+          }),
+        );
+      return { status: "refused", reason: "target_not_customer" };
+    }
+
+    if (fresh.phone === null || fresh.phone !== input.ownerPhone) {
+      await tx
+        .insert(adminAuditLogs)
+        .values(
+          refusalAuditValues({
+            reason: "phone_mismatch",
+            now,
+            configuredEmail: input.ownerEmail,
+            target: fresh,
+          }),
+        );
+      return { status: "refused", reason: "phone_mismatch" };
+    }
+
+    if (!fresh.emailVerified) {
+      await tx
+        .insert(adminAuditLogs)
+        .values(
+          refusalAuditValues({
+            reason: "email_not_verified",
+            now,
+            configuredEmail: input.ownerEmail,
+            target: fresh,
+          }),
+        );
+      return { status: "refused", reason: "email_not_verified" };
+    }
+
+    const freshSuspended =
+      fresh.banned &&
+      (fresh.banExpires === null ||
+        fresh.banExpires.getTime() > now.getTime());
+    if (freshSuspended) {
+      await tx
+        .insert(adminAuditLogs)
+        .values(
+          refusalAuditValues({
+            reason: "target_suspended",
+            now,
+            configuredEmail: input.ownerEmail,
+            target: fresh,
+          }),
+        );
+      return { status: "refused", reason: "target_suspended" };
+    }
+
+    /* No DIFFERENT owner may exist — single-account promotion restriction. */
     const otherOwners = await tx
       .select({ id: users.id })
       .from(users)
-      .where(and(eq(users.role, "owner"), ne(users.id, target.id)))
+      .where(and(eq(users.role, "owner"), ne(users.id, fresh.id)))
       .limit(1);
     if (otherOwners.length > 0) {
       await tx
@@ -363,35 +549,41 @@ export async function runOwnerBootstrap(
             reason: "owner_already_exists",
             now,
             configuredEmail: input.ownerEmail,
-            target,
+            target: fresh,
           }),
         );
       return { status: "refused", reason: "owner_already_exists" };
     }
 
     /* Single-row scoped UPDATE — the same guard as
-     * scripts/provision-owner.mjs ("... WHERE id = ? AND role = 'customer'").
-     * `.returning()` makes the affected-row count explicit and portable. */
+     * scripts/provision-owner.mjs, extended with EVERY precondition so the
+     * engine itself refuses the promotion if the row changed after our
+     * read. The conditions live in ownerPromotionGuardConditions() (shared
+     * with the contract tests). */
     const updated = await tx
       .update(users)
       .set({ role: "owner", updatedAt: now })
-      .where(and(eq(users.id, target.id), eq(users.role, "customer")))
+      .where(and(...ownerPromotionGuardConditions(fresh.id, input, now)))
       .returning({ id: users.id });
 
     if (updated.length !== 1) {
-      /* Lost a concurrent race. Re-classify without inventing a state. */
+      /* The engine refused the scoped UPDATE — the row changed after our
+       * in-transaction read. Re-classify without inventing a state. */
       const [reread] = await tx
         .select()
         .from(users)
-        .where(eq(users.id, target.id))
+        .where(eq(users.id, fresh.id))
         .limit(1);
       if (reread?.role === "owner") {
-        await tx.insert(siteSettings).values({
-          key: OWNER_BOOTSTRAP_SETTINGS_KEY,
-          value: now.toISOString(),
-          description: OWNER_BOOTSTRAP_SETTINGS_DESCRIPTION,
-          updatedBy: reread.id,
-        }).onConflictDoNothing({ target: siteSettings.key });
+        await tx
+          .insert(siteSettings)
+          .values({
+            key: OWNER_BOOTSTRAP_SETTINGS_KEY,
+            value: now.toISOString(),
+            description: OWNER_BOOTSTRAP_SETTINGS_DESCRIPTION,
+            updatedBy: reread.id,
+          })
+          .onConflictDoNothing({ target: siteSettings.key });
         return { status: "already_owner" };
       }
       await tx
@@ -401,7 +593,7 @@ export async function runOwnerBootstrap(
             reason: "target_not_customer",
             now,
             configuredEmail: input.ownerEmail,
-            target,
+            target: fresh,
           }),
         );
       return { status: "refused", reason: "target_not_customer" };
@@ -409,12 +601,12 @@ export async function runOwnerBootstrap(
 
     await tx.insert(adminAuditLogs).values({
       action: ADMIN_AUDIT_ACTIONS.ownerBootstrapCompleted,
-      actorId: target.id,
-      targetUserId: target.id,
+      actorId: fresh.id,
+      targetUserId: fresh.id,
       details: JSON.stringify({
-        targetEmail: target.email,
-        targetName: target.name,
-        actorEmail: target.email,
+        targetEmail: fresh.email,
+        targetName: fresh.name,
+        actorEmail: fresh.email,
         fromRole: "customer",
         toRole: "owner",
         mechanism: OWNER_BOOTSTRAP_MECHANISM,
@@ -427,10 +619,10 @@ export async function runOwnerBootstrap(
         key: OWNER_BOOTSTRAP_SETTINGS_KEY,
         value: now.toISOString(),
         description: OWNER_BOOTSTRAP_SETTINGS_DESCRIPTION,
-        updatedBy: target.id,
+        updatedBy: fresh.id,
       })
       .onConflictDoNothing({ target: siteSettings.key });
 
-    return { status: "promoted", maskedEmail: maskEmail(target.email) };
+    return { status: "promoted", maskedEmail: maskEmail(fresh.email) };
   });
 }
