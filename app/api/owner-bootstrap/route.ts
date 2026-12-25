@@ -41,12 +41,36 @@ function notFound(): NextResponse {
   return NextResponse.json({ error: "not_found" }, { status: 404 });
 }
 
-/** Best-effort client IP for the rate limiter (Vercel forwards both headers). */
+/**
+ * Client IP for the rate limiter — ONLY platform-provided headers.
+ *
+ * Verified against Vercel's edge-network documentation
+ * (vercel.com/docs/edge-network/headers → request headers):
+ * - `x-vercel-forwarded-for` carries Vercel's own view of the client IP and
+ *   is NOT rewritten by a proxy deployed in front of Vercel — that is its
+ *   documented purpose ("x-forwarded-for could be overwritten if you're
+ *   using a proxy on top of Vercel");
+ * - `x-real-ip` is set by the edge network to the same value;
+ * - `x-forwarded-for` is also overwritten by Vercel ("to prevent IP
+ *   spoofing"), but a proxy on top of Vercel may rewrite it — so it is
+ *   deliberately NOT read here, and a client-supplied XFF value can never
+ *   influence the rate-limit key.
+ *
+ * Off Vercel (local development, tests) neither trusted header exists;
+ * every caller then shares the single "unknown" bucket — fail-closed: the
+ * limiter stays bounded, just coarser.
+ */
 function clientIp(request: Request): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  const first = forwarded?.split(",")[0]?.trim();
-  if (first) return first;
-  return request.headers.get("x-real-ip")?.trim() || "unknown";
+  const vercelForwarded = request.headers
+    .get("x-vercel-forwarded-for")
+    ?.split(",")[0]
+    ?.trim();
+  if (vercelForwarded) return vercelForwarded;
+
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+
+  return "unknown";
 }
 
 const REFUSAL_STATUS: Record<OwnerBootstrapRefusal, number> = {
