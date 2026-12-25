@@ -19,8 +19,15 @@ export const metadata: Metadata = {
  * as a same-origin path and narrowed to the allowlist of real internal
  * destinations (lib/auth/paths.ts) before use, so a mistyped value such as
  * `/deshboard` can never become the post-login target — the form falls back
- * to the default dashboard instead. Already-authenticated visitors go
- * straight to the dashboard.
+ * to the default dashboard instead.
+ *
+ * Already-authenticated visitors are routed by their resolved role (Owner
+ * dashboard routing fix): the Owner's console lives at /admin, so an owner
+ * is sent straight there while every other role keeps the customer
+ * dashboard exactly as before. The role comes from the freshly resolved
+ * server-side session (the resolution joins the current users row — no
+ * role claim in any token); this is routing only, never authorization —
+ * the target page re-guards server-side on every request.
  */
 export default async function LoginPage({
   params,
@@ -35,6 +42,13 @@ export default async function LoginPage({
 
   const session = await getAuthSession();
   if (session?.user?.id) {
+    /* Owner routing fix: the Owner's console lives at /admin. The role is
+     * read from the freshly resolved session (which Better Auth joins from
+     * the current users row on every request) — never from client input.
+     * Every other role (customer/admin) keeps the customer dashboard. */
+    if (session.user.role === "owner") {
+      redirect(`/${locale}/admin`);
+    }
     redirect(`/${locale}/dashboard`);
   }
 
