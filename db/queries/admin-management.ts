@@ -65,6 +65,11 @@ export const ADMIN_AUDIT_ACTIONS = {
   revoked: "admin_revoked",
   suspended: "admin_suspended",
   unsuspended: "admin_unsuspended",
+  /* ENV-based Owner Bootstrap (docs/OWNER-BOOTSTRAP.md) — one-time primary
+   * owner provisioning; refusals of secret-authenticated attempts are also
+   * recorded so every bootstrap attempt is visible in the trail. */
+  ownerBootstrapCompleted: "owner_bootstrap_completed",
+  ownerBootstrapRefused: "owner_bootstrap_refused",
 } as const;
 
 export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[keyof typeof ADMIN_AUDIT_ACTIONS];
