@@ -10,7 +10,7 @@ this branch and is applied only after explicit Owner authorization.
 |---|---|---|
 | `customer` | Public registered user. Default for every provider-created row. | Public sign-up (Better Auth `defaultRole: "customer"`). |
 | `admin` | Panel operator, limited by the permission set the Owner assigned. | ONLY through the Owner-only Admin Management API (`POST /api/admin-management`). |
-| `owner` | Full platform authority. | Out-of-band provisioning (`scripts/provision-owner.mjs`) — unchanged. |
+| `owner` | Full platform authority. | Out-of-band provisioning: `scripts/provision-owner.mjs` (unchanged) or the one-time ENV-based Owner Bootstrap (`docs/OWNER-BOOTSTRAP.md`) — same safeguards, plus phone match and a write-once disable flag. |
 
 Compatibility invariants:
 
@@ -92,7 +92,10 @@ is ever accepted from the client.
 
 `admin_audit_logs` (migration 0002) is INSERT-only: no code path updates or
 deletes it. Actions: `admin_promoted`, `admin_permissions_updated`,
-`admin_revoked`, `admin_suspended`, `admin_unsuspended`. Each row stores the
+`admin_revoked`, `admin_suspended`, `admin_unsuspended`,
+`owner_bootstrap_completed`, `owner_bootstrap_refused` (the last two are
+written only by the ENV-based Owner Bootstrap for secret-authenticated
+attempts). Each row stores the
 actor (`actor_id`, set null only if the actor row is ever deleted), the target,
 and a JSON snapshot (`targetEmail`, `targetName`, `actorEmail`, role/permission
 before-after, suspension reason) so entries stay self-describing. Every
@@ -117,7 +120,16 @@ mutation writes its audit row inside the same transaction as the change.
 - The Email OTP flow (6-digit code, peppered HMAC storage, OTP-only policy)
   is untouched. Promotion requires `users.email_verified = true`, so the
   existing verification system remains the gate.
-- `scripts/provision-owner.mjs` (Owner Bootstrap) is unchanged.
+- `scripts/provision-owner.mjs` (Owner Bootstrap) is unchanged. The
+  ENV-based Owner Bootstrap (`POST /api/owner-bootstrap`,
+  docs/OWNER-BOOTSTRAP.md) is an additional out-of-band path with the same
+  safeguards: it accepts no identity fields (identity comes from server
+  env), requires an existing verified `customer` account matching
+  `OWNER_EMAIL` AND `OWNER_PHONE`, records secret-authenticated attempts in
+  the audit trail, and disables itself after the first success via a
+  `site_settings` flag. Unconfigured/invalid configuration answers a
+  uniform 404; wrong secrets get a uniform 401 behind a DB-backed rate
+  limit.
 - Login/session configuration is unchanged apart from registering the `admin`
   role definition in the admin plugin's `roles` map (no behavioral change for
   `customer`/`owner`).
@@ -142,11 +154,18 @@ mutation writes its audit row inside the same transaction as the change.
 
 - `tests/unit/admin-permissions.test.ts` (17): catalog integrity, whitelist
   parsing, defensive reads, pure panel-access decisions.
+- `tests/unit/owner-bootstrap.test.ts`: config parsing/validation, secret
+  strength rules, constant-time comparison, output masking.
 - `tests/integration/admin-management-api.test.ts` (15): the ten required
   security scenarios plus RBAC wiring, search/filters, audit access model,
   suspend/unsuspend round-trip and validation contracts — all through the
   real route handlers, real Better Auth sessions and the real scratch DB.
-- Pre-existing suites keep passing (219 total).
+- `tests/integration/owner-bootstrap.test.ts`: the full bootstrap battery
+  through the real route handler on a scratch DB — fail-closed config,
+  rate limiting, secret gate, every precondition refusal (audited), the
+  scoped promotion (single row changed), disable-flag idempotency and the
+  no-other-owner guard.
+- Pre-existing suites keep passing.
 
 ## 10. Deployment note
 

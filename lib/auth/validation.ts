@@ -32,7 +32,8 @@ export type RegistrationResult =
 const asString = (value: unknown): string =>
   typeof value === "string" ? value : "";
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+/** Shared e-mail shape check (registration + Owner Bootstrap config). */
+export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function validatePasswordShape(password: string, errors: FieldErrors): void {
   if (password.length < PASSWORD_MIN_LENGTH) {
