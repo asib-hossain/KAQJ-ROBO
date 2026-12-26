@@ -503,4 +503,4 @@ export function getAuth(): Auth {
   return authInstance;
 }
 
-export type AuthSession = Awaited<ReturnType<Auth["api"]["getSession"]]>>;
+export type AuthSession = Awaited<ReturnType<Auth["api"]["getSession"]>>;
