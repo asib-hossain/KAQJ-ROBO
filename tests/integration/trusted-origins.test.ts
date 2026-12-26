@@ -46,7 +46,7 @@ beforeEach(async () => {
   /* Production shape: HTTPS production base URL + production build flags.
    * TEST is removed BEFORE the auth module is imported so better-auth's
    * isTest() default (which would skip origin checking under a test runner)
- * resolves to false — the same state a real production deployment has.
+   * resolves to false — the same state a real production deployment has.
    * (NODE_ENV is typed readonly by @types/node, hence the narrow cast.) */
   (process.env as { NODE_ENV?: string }).NODE_ENV = "production";
   delete process.env.TEST;
