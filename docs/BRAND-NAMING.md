@@ -41,17 +41,25 @@ Never change these simply because they contain `KAQJ`; renaming one requires a s
 - Repository names (`OOFROBOT`, `OOFROBOT-MINI-OS`, legacy `kaqj-qubi`)
 - Historical documentation describing previous versions
 
-## 3. Known legacy references on `main` (inventory, 2026-12-26)
+## 3. Brand migration status (updated 2026-12-26 — public branding migration)
 
-Collected during the OOFROBOT brand-rules task. Verify before acting — the codebase changes over time.
+The `lib/brand.ts` migration proposed by the brand-rules task was approved by the Owner and executed in the public branding migration:
+
+- `lib/brand.ts` now exports `BRAND_NAME = "OOFROBOT"`; `components/brand-name.tsx`, `i18n/dictionaries.ts`, `lib/email/templates.ts`, page metadata, portal copy, `.env.example` sender documentation and the affected tests were updated in the same change.
+- Robot models display as `QUBI` and `ERA` (the retired `KAQJ` brand prefix was dropped from public display; model ids, copy and imagery are unchanged).
+- The email sender name (`BREVO_SENDER_NAME`) is now `OOFROBOT`.
+
+Remaining `KAQJ` occurrences on `main` are intentional technical identifiers or historical records:
 
 | Location | Kind | Handling |
 | --- | --- | --- |
-| `lib/brand.ts` (`BRAND_NAME = "KAQJ ROBO"`) | Centralized brand constant with an old brand instruction block | **Pending reviewed migration.** Change the constant in one place, then verify `components/brand-name.tsx`, `i18n/dictionaries.ts`, `lib/email/templates.ts`, page metadata and affected tests. Do not execute without approval. |
-| `i18n/dictionaries.ts`, `components/brand-name.tsx`, `app/globals.css`, `components/portal/customer-dashboard.tsx`, `components/portal/admin-workspace.tsx`, `lib/email/templates.ts` | Brand display text | Update opportunistically when those files are edited; ideally together with the `lib/brand.ts` migration. |
-| `db/schema.ts`, `db/index.ts`, `next.config.ts`, `.env.example`, `tests/unit/brevo.test.ts` | Mixed: technical identifiers and display strings | Preserve technical identifiers; update only display strings when those files are edited for other reasons. |
-| `docs/AUTH-M1.md` | Historical milestone document | Update only when edited for other reasons. |
-| Robot product marks `KAQJ QUBI`, `KAQJ ERA` | Robot model names | Keep until the Owner approves a model-name migration. |
+| `lib/auth/origins.ts` (`RETIRED_ORIGINS`) + retired-origin tests (`tests/unit/auth-origins.test.ts`, `tests/integration/trusted-origins.test.ts`, `tests/integration/stale-base-url.test.ts`, `tests/integration/retired-origin-bypass.test.ts`) | Security denylist for the retired `kaqj-robo.vercel.app` origin | Intentional — the retired origin stays deny-listed and regression-tested. |
+| `lib/auth.ts` (`kaqj-robo:email-verification-otp:` OTP hash prefix, `cookiePrefix: "kaqj-robo"`) + `tests/integration/auth-foundation.test.ts`, `tests/integration/email-code.test.ts` | Authentication technical identifiers | Intentional — renaming would invalidate existing verification states and sessions. |
+| `components/portal/admin-workspace.tsx` (`kaqj-robo-hardware-profiles-v1`, `kaqj-robo-hw-legacy-import-dismissed-v1`) | Legacy browser localStorage keys | Intentional — they identify legacy browser data for the one-time import flow. |
+| `package.json` (`kaqj-robo-website`), Turso host examples (`libsql://kaqj-robo-…turso.io` in `db/index.ts` / `.env.example`), `scripts/verify-m1-migration.mjs`, `tests/helpers/scratch-db.ts`, `tests/integration/hardware-profile-api.test.ts` (`@kaqj.test` fixtures) | Package name, infrastructure hostnames, temp-dir prefixes, synthetic test fixtures | Intentional technical identifiers — never user-visible branding. |
+| `docs/AUTH-M1.md` (incl. Google Cloud project ids `kaqj-robo-prod` / `kaqj-robo-dev`) | Historical milestone document | Preserve — update only when edited for other reasons. |
+| README history notes (`formerly KAQJ ROBO`, legacy `kaqj-qubi` repository, decision D9) | Historical references | Intentional. |
+| GitHub repository description ("KAQJ ROBO is the robotics division of KAQJ…") | Repository metadata outside the codebase | Owner action: update in GitHub repository settings. |
 
 ## 4. Verification checklist for future agents
 
@@ -65,3 +73,4 @@ Collected during the OOFROBOT brand-rules task. Verify before acting — the cod
 
 - Before 2026-12-26 the brand was `KAQJ ROBO` and the repositories were named `KAQJ-ROBO` (website) and `KAQJ-ROBO-MINI-OS` (robot OS/firmware).
 - The Owner renamed the repositories to `OOFROBOT` and `OOFROBOT-MINI-OS` and adopted `OOFROBOT` as the official brand. `QUBI` remains an existing robot model name and keeps its current naming.
+- 2026-12-26: the Owner approved the public branding migration; all public-facing website and email branding now uses `OOFROBOT`, and the robot models display as `QUBI` and `ERA`.

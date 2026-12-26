@@ -1,6 +1,6 @@
 # OOFROBOT — Website
 
-OOFROBOT (formerly KAQJ ROBO) is the robotics division of KAQJ, creating innovative robots, intelligent machines, and AI-powered companions to build a smarter future through technology and innovation.
+OOFROBOT (formerly KAQJ ROBO) is an independent robotics brand creating innovative robots, intelligent machines, and AI-powered companions to build a smarter future through technology and innovation.
 
 > This repository contains **only the Website**. The robot firmware/OS lives in a separate repository (`OOFROBOT-MINI-OS`). The legacy `kaqj-qubi` repository stays unchanged (D9). Website and OS code, dependencies and build environments are never merged.
 
@@ -11,7 +11,7 @@ OOFROBOT (formerly KAQJ ROBO) is the robotics division of KAQJ, creating innovat
 W1 delivered the foundation. W2 adds the real business homepage:
 
 - **Hero**: minimal headline + one supporting line + two CTAs above a large diptych of both robots (the two showcase portraits, reused — no extra payload). Subtle blue–purple gradient glow only (D8 provisional).
-- **Robot showcase** (`#robots`, also served at `/robots`): KAQJ QUBI and KAQJ ERA — alternating image-led layouts, product name, one factual line, price state and a Pre-order button. Prices stay unannounced (`price: null` → contact-for-price mailto state) until the Owner confirms them.
+- **Robot showcase** (`#robots`, also served at `/robots`): QUBI and ERA — alternating image-led layouts, product name, one factual line, price state and a Pre-order button. Prices stay unannounced (`price: null` → contact-for-price mailto state) until the Owner confirms them.
 - **Pre-order interaction**: a clearly disclosed, contact-based flow (no backend). A dialog collects name/email/optional message and opens the visitor's email app with a prefilled message to the approved address. The UI states explicitly that nothing is stored and no online orders are taken yet.
 - **Contact section**: the approved email as a large, quiet link (D4).
 - **Concept renders**: temporary AI-generated visuals, labeled on-page ("Concept render · not the final design"). They are committed as base64 text (`assets/images/*.webp.b64`) because the current repository write channel is text-only; `scripts/decode-images.mjs` (wired as `predev`/`prebuild`) decodes them into `public/robots/` and never overwrites an existing image, so a real product photo can be dropped in at any time.
