@@ -37,12 +37,12 @@ const fullConfig = (): Record<string, string> => ({
   SMTP_USER: "test-login@smtp-brevo.example",
   SMTP_PASSWORD: "test-only-fake-password",
   BREVO_SENDER_EMAIL: "noreply@example.com",
-  BREVO_SENDER_NAME: "KAQJ ROBO",
+  BREVO_SENDER_NAME: "OOFROBOT",
 });
 
 const input = {
   to: { email: "recipient@example.com", name: "Recipient" },
-  subject: "KAQJ ROBO · Verify your email",
+  subject: "OOFROBOT · Verify your email",
   html: "<p>Verify</p>",
   text: "Verify",
 };
@@ -153,7 +153,7 @@ describe("brevo email service — transport behavior (D2)", () => {
     expect(result).toEqual({ ok: true, messageId: "msg-1" });
     expect(sendMailMock).toHaveBeenCalledTimes(1);
     const mail = sendMailMock.mock.calls[0][0] as Record<string, unknown>;
-    expect(mail.from).toEqual({ name: "KAQJ ROBO", address: "noreply@example.com" });
+    expect(mail.from).toEqual({ name: "OOFROBOT", address: "noreply@example.com" });
     expect(mail.to).toEqual({ name: "Recipient", address: "recipient@example.com" });
     expect(mail.subject).toBe(input.subject);
     expect(mail.html).toBe(input.html);

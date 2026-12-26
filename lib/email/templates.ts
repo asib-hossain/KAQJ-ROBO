@@ -31,10 +31,10 @@ export type EmailTemplate =
   | "order_confirmation"
   | "order_status_notification";
 
-const APP = "KAQJ ROBO";
+const APP = "OOFROBOT";
 
 /**
- * Brand rule (Owner requirement): the protected `KAQJ ROBO` name always
+ * Brand rule (Owner requirement): the protected `OOFROBOT` name always
  * renders with the Mina font stack — same rule as the website wordmark.
  * Email clients that refuse web fonts fall back to Arial; the brand string
  * itself is never altered, so plain-text parts and subjects stay exact.
