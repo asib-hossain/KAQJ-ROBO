@@ -56,7 +56,7 @@ beforeEach(async () => {
    * Vercel BETTER_AUTH_URL variable was not updated after the rename and
    * still carries the retired KAQJ domain. NODE_ENV is forced to production
    * and TEST removed BEFORE the auth module import so better-auth's isTest()
- * default resolves to false — the same state a real production deployment
+   * default resolves to false — the same state a real production deployment
    * has. (NODE_ENV is typed readonly by @types/node, hence the narrow cast.) */
   (process.env as { NODE_ENV?: string }).NODE_ENV = "production";
   delete process.env.TEST;
