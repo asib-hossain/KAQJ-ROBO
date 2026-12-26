@@ -181,3 +181,178 @@ describe("retired-origin exclusion — stale BETTER_AUTH_URL regression", () => 
     expect(origins).toHaveLength(2);
   });
 });
+
+describe("isRetiredOrigin — canonical URL-parsed origin matching (no cosmetic bypass)", () => {
+  /**
+   * Security follow-up #2: Better Auth derives every trust anchor through
+   * WHATWG URL parsing — the implicit baseURL anchor is
+   * `trustedOrigins.push(new URL(baseURL).origin)`
+   * (dist/context/helpers.mjs getTrustedOrigins) and the Origin-header
+   * comparison is `pattern === getOrigin(url)`
+   * (dist/auth/trusted-origins.mjs matchesOriginPattern). A denylist built
+   * on raw string comparison is therefore bypassable: BETTER_AUTH_URL
+   * values like `https://kaqj-robo.vercel.app:443` or
+   * `https://kaqj-robo.vercel.app/anything` look different as strings but
+   * parse to the retired origin inside Better Auth, so the retired origin
+   * would re-enter as the implicitly trusted baseURL origin. These tests
+   * anchor the canonical-parsed-origin matching in isRetiredOrigin.
+   */
+
+  it("an explicit default port (:443) is the same origin as the retired one", () => {
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app:443")).toBe(true);
+  });
+
+  it("a path suffix is not part of the origin: /anything still names the retired origin", () => {
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app/anything")).toBe(true);
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app/deep/nested/path")).toBe(true);
+  });
+
+  it("query strings and fragments are ignored (origin has neither)", () => {
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app?next=/sign-in")).toBe(true);
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app#fragment")).toBe(true);
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app/path?query=1#frag")).toBe(true);
+  });
+
+  it("case, whitespace and slash cosmetics cannot smuggle the retired origin in", () => {
+    expect(isRetiredOrigin("HTTPS://KAQJ-ROBO.VERCEL.APP:443/")).toBe(true);
+    expect(isRetiredOrigin("  https://KAQJ-robo.vercel.app  ")).toBe(true);
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app///")).toBe(true);
+  });
+
+  it("a bare hostname (VERCEL_URL form) is recognized as the retired origin", () => {
+    expect(isRetiredOrigin("kaqj-robo.vercel.app")).toBe(true);
+    expect(isRetiredOrigin("KAQJ-ROBO.VERCEL.APP")).toBe(true);
+    expect(isRetiredOrigin("kaqj-robo.vercel.app:443")).toBe(true);
+  });
+
+  it("a fully-qualified-domain trailing dot names the same host", () => {
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app.")).toBe(true);
+  });
+
+  it("userinfo smuggling still resolves to the retired host", () => {
+    /* evil.example@kaqj-robo.vercel.app — the HOST is the retired origin. */
+    expect(isRetiredOrigin("https://evil.example@kaqj-robo.vercel.app")).toBe(true);
+  });
+
+  it("similar-looking domains and other origins are NOT blocked (exact canonical origin only)", () => {
+    /* Lookalike hosts must never be denied: exact parsed-origin match only. */
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app.evil.example")).toBe(false);
+    expect(isRetiredOrigin("https://evil-kaqj-robo.vercel.app")).toBe(false);
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app.evil.example/anything")).toBe(false);
+    expect(isRetiredOrigin("https://oofrobot.vercel.app")).toBe(false);
+    /* The retired host as USERINFO with an attacker host is a genuinely
+     * different origin (host: evil.example) and must not be blocked. */
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app@evil.example")).toBe(false);
+    /* A non-default port is a genuinely different origin (URL spec), and the
+     * retired origin was https — http:// is a distinct origin too. Widening
+     * the denylist to either is an explicit trust decision, never an
+     * inference (requirement: no over-blocking). */
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app:8443")).toBe(false);
+    expect(isRetiredOrigin("http://kaqj-robo.vercel.app")).toBe(false);
+  });
+
+  it("unparseable input is simply not the retired origin (invalid values are handled by resolveBaseURL/buildTrustedOrigins)", () => {
+    expect(isRetiredOrigin("")).toBe(false);
+    expect(isRetiredOrigin("not a url!!")).toBe(false);
+    expect(isRetiredOrigin("https://")).toBe(false);
+  });
+});
+
+describe("invalid deployment URLs never become trust anchors", () => {
+  /**
+   * Security follow-up #2, requirement 5: an unparseable or non-HTTP value
+   * in BETTER_AUTH_URL or VERCEL_URL must be skipped exactly like a retired
+   * one. It must never reach Better Auth as baseURL (whose origin is ALWAYS
+   * implicitly trusted, and whose `new URL(baseURL).origin` would throw at
+   * request time) nor appear in trustedOrigins.
+   */
+
+  it("resolveBaseURL skips an unparseable or non-HTTP BETTER_AUTH_URL and falls back safely", () => {
+    expect(
+      resolveBaseURL(env({ BETTER_AUTH_URL: "not-a-url", NODE_ENV: "production" })),
+    ).toBe(PRODUCTION_ORIGIN);
+    expect(resolveBaseURL(env({ BETTER_AUTH_URL: "https://", NODE_ENV: "development" }))).toBe(
+      LOCAL_DEVELOPMENT_ORIGIN,
+    );
+    expect(
+      resolveBaseURL(env({ BETTER_AUTH_URL: "javascript:alert(1)", NODE_ENV: "development" })),
+    ).toBe(LOCAL_DEVELOPMENT_ORIGIN);
+  });
+
+  it("resolveBaseURL skips an unparseable VERCEL_URL and keeps a valid one working", () => {
+    expect(
+      resolveBaseURL(
+        env({ BETTER_AUTH_URL: "https://", VERCEL_URL: "not a host!!", NODE_ENV: "production" }),
+      ),
+    ).toBe(PRODUCTION_ORIGIN);
+    expect(
+      resolveBaseURL(
+        env({ BETTER_AUTH_URL: "https://", VERCEL_URL: "oofrobot-git-fix.vercel.app" }),
+      ),
+    ).toBe("https://oofrobot-git-fix.vercel.app");
+  });
+
+  it("resolveBaseURL skips a retired VERCEL_URL in canonical and cosmetic forms (BETTER_AUTH_URL + VERCEL_URL both covered)", () => {
+    expect(resolveBaseURL(env({ VERCEL_URL: "kaqj-robo.vercel.app", NODE_ENV: "production" }))).toBe(
+      PRODUCTION_ORIGIN,
+    );
+    /* An explicit default port on a bare VERCEL_URL host is the same origin. */
+    expect(resolveBaseURL(env({ VERCEL_URL: "kaqj-robo.vercel.app:443" }))).toBe(
+      LOCAL_DEVELOPMENT_ORIGIN,
+    );
+    /* A path suffix on a bare VERCEL_URL host is still the retired origin. */
+    expect(resolveBaseURL(env({ VERCEL_URL: "kaqj-robo.vercel.app/anything" }))).toBe(
+      LOCAL_DEVELOPMENT_ORIGIN,
+    );
+  });
+
+  it("buildTrustedOrigins drops an invalid baseURL instead of trusting it", () => {
+    expect(buildTrustedOrigins("not-a-url", env({ NODE_ENV: "production" }))).toEqual([
+      PRODUCTION_ORIGIN,
+    ]);
+    expect(buildTrustedOrigins("", env({ NODE_ENV: "production" }))).toEqual([PRODUCTION_ORIGIN]);
+    expect(buildTrustedOrigins("javascript:alert(1)", env({ NODE_ENV: "production" }))).toEqual([
+      PRODUCTION_ORIGIN,
+    ]);
+    expect(buildTrustedOrigins("https://", env({ NODE_ENV: "production" }))).toEqual([
+      PRODUCTION_ORIGIN,
+    ]);
+  });
+
+  it("buildTrustedOrigins drops URL-cosmetic variants of the retired origin handed in as baseURL", () => {
+    /* Port, path, query and userinfo variants all parse to the retired
+     * origin — none may survive into the allowlist Better Auth receives. */
+    expect(
+      buildTrustedOrigins("https://kaqj-robo.vercel.app:443", env({ NODE_ENV: "production" })),
+    ).toEqual([PRODUCTION_ORIGIN]);
+    expect(
+      buildTrustedOrigins("https://kaqj-robo.vercel.app/anything", env({ NODE_ENV: "production" })),
+    ).toEqual([PRODUCTION_ORIGIN]);
+    expect(
+      buildTrustedOrigins(
+        "https://kaqj-robo.vercel.app?next=/sign-in",
+        env({ NODE_ENV: "production" }),
+      ),
+    ).toEqual([PRODUCTION_ORIGIN]);
+    expect(
+      buildTrustedOrigins(
+        "https://evil.example@kaqj-robo.vercel.app",
+        env({ NODE_ENV: "production" }),
+      ),
+    ).toEqual([PRODUCTION_ORIGIN]);
+  });
+
+  it("buildTrustedOrigins canonicalizes legitimate entries to origin-shaped strings", () => {
+    /* A valid baseURL with cosmetics is normalized to the exact string form
+     * Better Auth's middleware compares against (`pattern === getOrigin(url)`). */
+    expect(
+      buildTrustedOrigins("https://preview-oofrobot.vercel.app/", env({ NODE_ENV: "production" })),
+    ).toEqual(["https://preview-oofrobot.vercel.app", PRODUCTION_ORIGIN]);
+    expect(
+      buildTrustedOrigins(
+        "HTTPS://PREVIEW-OOFROBOT.VERCEL.APP/",
+        env({ NODE_ENV: "production" }),
+      ),
+    ).toEqual(["https://preview-oofrobot.vercel.app", PRODUCTION_ORIGIN]);
+  });
+});
