@@ -11,7 +11,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 
 /**
- * KAQJ ROBO Website — database schema (Turso / LibSQL via Drizzle ORM).
+ * OOFROBOT Website — database schema (Turso / LibSQL via Drizzle ORM).
  *
  * Conventions:
  * - Primary keys are application-generated UUID strings (`crypto.randomUUID()`),

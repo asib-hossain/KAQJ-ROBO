@@ -71,7 +71,7 @@ export function PreorderDialog({
         `${copy.formEmail}: ${trimmedEmail}`,
         `${copy.formMessage}: ${message.trim() || "—"}`,
         "",
-        `— kaqjrobo website (${locale})`,
+        `— oofrobot website (${locale})`,
       ].join("\n"),
     );
     window.location.href = `mailto:${CONTACT_EMAIL}?subject=${subject}&body=${body}`;

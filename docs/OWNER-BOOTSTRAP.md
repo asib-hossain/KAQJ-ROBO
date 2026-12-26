@@ -102,7 +102,7 @@ x-owner-bootstrap-secret: $secret
 EOF
 
 # 3. One-time call — curl reads the header from the 0600 file.
-curl -X POST https://kaqj-robo.vercel.app/api/owner-bootstrap \
+curl -X POST https://oofrobot.vercel.app/api/owner-bootstrap \
   -H @"${TMPDIR:-/tmp}/ob-header.txt"
 
 # 4. Destroy every copy immediately.

@@ -126,7 +126,7 @@ describe("email templates — legacy assertions", () => {
   });
 
   it("password reset email carries the reset link", () => {
-    const mail = passwordResetEmail({ name: "Asib", url: "https://kaqj-robo.vercel.app/api/auth/reset-password?token=xyz" });
+    const mail = passwordResetEmail({ name: "Asib", url: "https://oofrobot.vercel.app/api/auth/reset-password?token=xyz" });
     expect(mail.html).toContain("/api/auth/reset-password?token=xyz");
   });
 
@@ -156,6 +156,44 @@ describe("email templates — legacy assertions", () => {
       expect(mail.html).not.toContain("BREVO_API_KEY");
       expect(mail.html).not.toContain("SMTP_PASSWORD");
       expect(mail.html).not.toContain("smtp-relay.brevo.com");
+    }
+  });
+});
+
+describe("email templates — OOFROBOT brand migration", () => {
+  const allMails = () => [
+    verificationEmail({ name: "A", code: "123456" }),
+    emailCodeEmail({ name: "A", code: "123456" }),
+    welcomeEmail({ name: "A" }),
+    passwordResetEmail({ name: "A", url: "https://oofrobot.vercel.app/api/auth/reset-password?token=x" }),
+    emailChangeEmail({ name: "A", url: "https://oofrobot.vercel.app/confirm?token=x" }),
+    orderConfirmationEmail({ name: "A" }),
+    orderStatusNotificationEmail({ name: "A" }),
+  ];
+
+  it("every transactional email is branded OOFROBOT (subject, html heading, text)", () => {
+    for (const mail of allMails()) {
+      expect(mail.subject).toContain("OOFROBOT ·");
+      expect(mail.html).toContain("OOFROBOT");
+      expect(mail.text).toContain("OOFROBOT —");
+    }
+  });
+
+  it("the OTP verification email renders the OOFROBOT wordmark with the Mina brand font in both languages", () => {
+    const mail = verificationEmail({ name: "Asib", code: "246810" });
+    expect(mail.html).toContain(
+      `<span style="font-family:'Mina',Arial,Helvetica,sans-serif">OOFROBOT</span>`,
+    );
+    expect(mail.text).toContain("আপনার OOFROBOT অ্যাকাউন্টের");
+    expect(mail.text).toContain("your OOFROBOT account");
+    expect(mail.text).toContain("OOFROBOT — Verify your email · ইমেইল যাচাই করুন");
+  });
+
+  it("no transactional email carries the retired KAQJ ROBO brand", () => {
+    for (const mail of allMails()) {
+      expect(mail.subject).not.toMatch(/KAQJ/i);
+      expect(mail.html).not.toMatch(/KAQJ/i);
+      expect(mail.text).not.toMatch(/KAQJ/i);
     }
   });
 });

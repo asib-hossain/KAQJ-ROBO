@@ -6,7 +6,7 @@ import { BRAND_NAME } from "@/lib/brand";
  * Shared brand-name component (Owner requirement: "Global Brand Name & Mina
  * Font Consistency").
  *
- * Always renders the exact protected string `KAQJ ROBO` and applies the
+ * Always renders the exact protected string `OOFROBOT` and applies the
  * Mina-first `font-brand` stack, so the wordmark looks identical on
  * Bengali and English pages and in both themes. `font-brand` is defined
  * once in app/globals.css (@theme) and Mina itself is loaded once via
@@ -14,8 +14,11 @@ import { BRAND_NAME } from "@/lib/brand";
  *
  * Variants:
  * - "plain"    — the brand name in the surrounding size/weight/color.
- * - "wordmark" — the existing two-tone navbar/footer treatment
- *                ("KAQJ" semibold + " ROBO" light/muted), now Mina-first.
+ * - "wordmark" — the navbar/footer treatment, now Mina-first. The brand
+ *                is the single word `OOFROBOT`, so it renders as one span;
+ *                the legacy two-tone split (first word semibold + rest
+ *                light/muted) only activates if the brand string ever
+ *                contains a space again.
  */
 export function BrandName({
   className,
@@ -48,7 +51,7 @@ export function BrandName({
 }
 
 /**
- * Renders `text` with every `KAQJ ROBO` occurrence wrapped in <BrandName>,
+ * Renders `text` with every `OOFROBOT` occurrence wrapped in <BrandName>,
  * so inline brand mentions inside translated strings (dictionaries, portal
  * copy) also get the Mina wordmark treatment.
  *

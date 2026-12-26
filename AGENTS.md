@@ -49,8 +49,8 @@ If a technical identifier genuinely needs renaming, document the reason and prop
 
 ## 6. Repository-specific notes (website & admin panel)
 
-- `lib/brand.ts` still exports `BRAND_NAME = "KAQJ ROBO"` with an instruction block written before the OOFROBOT rename. This constant is centralized technical plumbing: changing it alters UI text, email templates and metadata in one step, so its migration must be a separately reviewed task (update the constant, then verify `components/brand-name.tsx`, `i18n/dictionaries.ts`, `lib/email/templates.ts`, page metadata and the affected tests). Until that migration is approved and executed, do not add new raw `"KAQJ ROBO"` literals anywhere.
-- Robot product marks `KAQJ QUBI` and `KAQJ ERA` (in `lib/site.ts`, the homepage showcase and this README) are robot model names, not the brand; leave them unchanged unless the Owner approves a model-name migration.
+- `lib/brand.ts` exports `BRAND_NAME = "OOFROBOT"` (migrated from `KAQJ ROBO` by the approved 2026-12-26 public branding migration). It is the single source of truth for the brand string: user-facing rendering goes through `BrandName` / `withBrand` (components/brand-name.tsx), and non-user-facing strings (metadata, sender name, docs) must use this constant instead of a raw literal. Never reintroduce raw `"KAQJ ROBO"` literals in public-facing content.
+- Robot model names `QUBI` and `ERA` (in `lib/site.ts`, the homepage showcase and this README) are model names, not the brand; the retired `KAQJ` brand prefix was dropped from public display in the same migration. Do not rename the models without explicit Owner approval.
 - `docs/AUTH-M1.md` and other milestone documents are historical records; update their branding only when you edit them for other reasons.
 - The repositories were renamed by the Owner (`KAQJ-ROBO` → `OOFROBOT`, `KAQJ-ROBO-MINI-OS` → `OOFROBOT-MINI-OS`). Old URLs redirect, but always verify repository identity (remotes, default branch) before assuming names or URLs.
 
