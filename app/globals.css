@@ -10,7 +10,7 @@
     sans-serif;
   --font-display: var(--font-outfit), var(--font-inter), var(--font-mina),
     ui-sans-serif, sans-serif;
-  /* Brand rule (Owner requirement): the protected `KAQJ ROBO` name always
+  /* Brand rule (Owner requirement): the protected `OOFROBOT` name always
      renders Mina-first — on bn and en pages, in both themes. Only the
      brand name uses this stack (via <BrandName> / withBrand); the rest of
      the site keeps font-sans/font-display. No extra font loading: Mina is

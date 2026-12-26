@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/libsql";
 import * as schema from "./schema";
 
 /**
- * KAQJ ROBO Website — database access (server-side only).
+ * OOFROBOT Website — database access (server-side only).
  *
  * Exactly two environment variables are used, as decided for this milestone:
  *   - DATABASE_URL          e.g. libsql://kaqj-robo-....turso.io (or file:local.db for local dev)

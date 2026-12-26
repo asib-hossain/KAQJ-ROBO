@@ -23,6 +23,6 @@ export interface RobotModel {
 
 /** D7: the product line is QUBI + ERA. Prices stay null until the Owner confirms them. */
 export const ROBOTS: RobotModel[] = [
-  { id: "qubi", name: "KAQJ QUBI", price: null },
-  { id: "era", name: "KAQJ ERA", price: null },
+  { id: "qubi", name: "QUBI", price: null },
+  { id: "era", name: "ERA", price: null },
 ];
