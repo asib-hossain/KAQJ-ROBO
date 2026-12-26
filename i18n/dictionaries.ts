@@ -7,9 +7,9 @@ import type { Locale } from "./config";
  */
 const bn = {
   meta: {
-    title: "KAQJ ROBO",
+    title: "OOFROBOT",
     description:
-      "KAQJ ROBO — কমপ্যাক্ট রোবট ডিজাইন ও তৈরির প্রতিষ্ঠান। প্রথম দুটি রোবট: QUBI ও ERA।",
+      "OOFROBOT — কমপ্যাক্ট রোবট ডিজাইন ও তৈরির প্রতিষ্ঠান। প্রথম দুটি রোবট: QUBI ও ERA।",
   },
   nav: {
     robots: "রোবট",
@@ -36,8 +36,8 @@ const bn = {
       priceAsk: "দাম জানতে যোগাযোগ করুন",
       preorder: "প্রি-অর্ডার",
       conceptNote: "কনসেপ্ট রেন্ডার · চূড়ান্ত ডিজাইন নয়",
-      altQubi: "KAQJ QUBI রোবটের কনসেপ্ট রেন্ডার",
-      altEra: "KAQJ ERA রোবটের কনসেপ্ট রেন্ডার",
+      altQubi: "QUBI রোবটের কনসেপ্ট রেন্ডার",
+      altEra: "ERA রোবটের কনসেপ্ট রেন্ডার",
     },
     preorder: {
       title: "প্রি-অর্ডার আগ্রহ",
@@ -63,11 +63,11 @@ const bn = {
     },
     technology: {
       title: "প্রযুক্তি",
-      body: "KAQJ ROBO-র প্রযুক্তি ও Mini OS-এর বিবরণ আসছে।",
+      body: "OOFROBOT-এর প্রযুক্তি ও Mini OS-এর বিবরণ আসছে।",
     },
     about: {
       title: "আমাদের সম্পর্কে",
-      body: "KAQJ ROBO সম্পর্কে বিস্তারিত আসছে।",
+      body: "OOFROBOT সম্পর্কে বিস্তারিত আসছে।",
     },
     contact: {
       title: "যোগাযোগ",
@@ -81,7 +81,7 @@ const bn = {
   auth: {
     login: {
       title: "লগ ইন",
-      subtitle: "আপনার KAQJ ROBO অ্যাকাউন্টে প্রবেশ করুন।",
+      subtitle: "আপনার OOFROBOT অ্যাকাউন্টে প্রবেশ করুন।",
       email: "ইমেইল",
       password: "পাসওয়ার্ড",
       submit: "লগ ইন",
@@ -196,9 +196,9 @@ export type Dictionary = typeof bn;
 
 const en: Dictionary = {
   meta: {
-    title: "KAQJ ROBO",
+    title: "OOFROBOT",
     description:
-      "KAQJ ROBO — designing and building compact robots. Our first two robots: QUBI and ERA.",
+      "OOFROBOT — designing and building compact robots. Our first two robots: QUBI and ERA.",
   },
   nav: {
     robots: "Robots",
@@ -225,8 +225,8 @@ const en: Dictionary = {
       priceAsk: "Contact us for pricing",
       preorder: "Pre-order",
       conceptNote: "Concept render · not the final design",
-      altQubi: "Concept render of the KAQJ QUBI robot",
-      altEra: "Concept render of the KAQJ ERA robot",
+      altQubi: "Concept render of the QUBI robot",
+      altEra: "Concept render of the ERA robot",
     },
     preorder: {
       title: "Pre-order interest",
@@ -251,11 +251,11 @@ const en: Dictionary = {
     },
     technology: {
       title: "Technology",
-      body: "Details about KAQJ ROBO technology and the Mini OS are coming.",
+      body: "Details about OOFROBOT technology and the Mini OS are coming.",
     },
     about: {
       title: "About",
-      body: "More about KAQJ ROBO is coming.",
+      body: "More about OOFROBOT is coming.",
     },
     contact: {
       title: "Contact",
@@ -269,7 +269,7 @@ const en: Dictionary = {
   auth: {
     login: {
       title: "Log in",
-      subtitle: "Sign in to your KAQJ ROBO account.",
+      subtitle: "Sign in to your OOFROBOT account.",
       email: "Email",
       password: "Password",
       submit: "Log in",
