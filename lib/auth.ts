@@ -14,6 +14,7 @@ import {
 } from "@/db/queries/admin-management";
 import { accounts, rateLimits, sessions, users, verifications } from "@/db/schema";
 import { normalizePhone } from "@/lib/auth/normalize";
+import { buildTrustedOrigins, resolveBaseURL } from "@/lib/auth/origins";
 import { validateRegistration } from "@/lib/auth/validation";
 import { sendEmail } from "@/lib/email/brevo";
 import { renderTemplate } from "@/lib/email/templates";
@@ -83,20 +84,12 @@ async function hashEmailOtp(otp: string): Promise<string> {
     .digest("base64url");
 }
 
-const PRODUCTION_URL = "https://kaqj-robo.vercel.app";
-
-/**
- * D1/D7 — derive the deployment base URL without any NEXT_PUBLIC_ variable:
- * BETTER_AUTH_URL when set (Vercel per-environment), else VERCEL_URL
- * (preview deployments), else localhost for local development.
- */
-function resolveBaseURL(): string {
-  const explicit = process.env.BETTER_AUTH_URL;
-  if (explicit) return explicit.replace(/\/+$/, "");
-  const vercelUrl = process.env.VERCEL_URL;
-  if (vercelUrl) return `https://${vercelUrl}`;
-  return "http://localhost:3000";
-}
+/* Deployment origin policy (baseURL + trustedOrigins) lives in the pure,
+ * unit-testable module lib/auth/origins.ts. The production origin used to
+ * be hardcoded here as https://kaqj-robo.vercel.app; that domain was retired
+ * with the OOFROBOT rename (2026-12-26) and is deliberately no longer
+ * trusted, while the new https://oofrobot.vercel.app origin is now always
+ * trusted explicitly (see buildTrustedOrigins). */
 
 /**
  * True when a Better Auth verification token belongs to the email-change
@@ -134,7 +127,7 @@ const googleEnabled =
 function buildAuth() {
   return betterAuth({
   baseURL,
-  trustedOrigins: [baseURL, "http://localhost:3000", PRODUCTION_URL],
+  trustedOrigins: buildTrustedOrigins(baseURL),
 
   database: drizzleAdapter(getDatabase(), {
     provider: "sqlite",
@@ -510,4 +503,4 @@ export function getAuth(): Auth {
   return authInstance;
 }
 
-export type AuthSession = Awaited<ReturnType<Auth["api"]["getSession"]>>;
+export type AuthSession = Awaited<ReturnType<Auth["api"]["getSession"]]>;
