@@ -1,8 +1,10 @@
-# KAQJ ROBO — Website
+# OOFROBOT — Website
 
-KAQJ ROBO is the robotics division of KAQJ, creating innovative robots, intelligent machines, and AI-powered companions to build a smarter future through technology and innovation.
+OOFROBOT (formerly KAQJ ROBO) is the robotics division of KAQJ, creating innovative robots, intelligent machines, and AI-powered companions to build a smarter future through technology and innovation.
 
-> This repository contains **only the Website**. The robot firmware/OS lives in a separate repository (`KAQJ-ROBO-MINI-OS`). The legacy `kaqj-qubi` repository stays unchanged (D9). Website and OS code, dependencies and build environments are never merged.
+> This repository contains **only the Website**. The robot firmware/OS lives in a separate repository (`OOFROBOT-MINI-OS`). The legacy `kaqj-qubi` repository stays unchanged (D9). Website and OS code, dependencies and build environments are never merged.
+
+> **Branding**: the official brand is **OOFROBOT** (previously `KAQJ ROBO`). Robot model names (`QUBI`, `ERA`) are unchanged. All contributors and AI agents must follow [`AGENTS.md`](AGENTS.md) and [`docs/BRAND-NAMING.md`](docs/BRAND-NAMING.md).
 
 ## Status — W2: Real Homepage & Robot Showcase
 
@@ -83,7 +85,7 @@ Featured gradient tokens (provisional, D8) are defined in `app/globals.css`: blu
 
 The project is Vercel-ready with zero configuration (Next.js App Router):
 
-1. Repository: `asib-hossain/KAQJ-ROBO` (this repo, branch `main`).
+1. Repository: `asib-hossain/OOFROBOT` (this repo, branch `main`).
 2. In Vercel: **Add New → Project → Import** the repository.
 3. Framework preset: Next.js (auto-detected). Build command `next build` (runs `scripts/decode-images.mjs` first). No environment variables are required.
 4. Custom domain can be attached later (D6).
