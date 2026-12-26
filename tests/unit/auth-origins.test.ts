@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildTrustedOrigins,
+  isRetiredOrigin,
   LOCAL_DEVELOPMENT_ORIGIN,
   PRODUCTION_ORIGIN,
+  RETIRED_ORIGINS,
   resolveBaseURL,
   type OriginEnv,
 } from "@/lib/auth/origins";
@@ -90,5 +92,92 @@ describe("buildTrustedOrigins", () => {
     }
     expect(origins).not.toContain("https://attacker.example.com");
     expect(origins).toHaveLength(2); /* stale baseURL + production origin */
+  });
+});
+
+describe("retired-origin exclusion — stale BETTER_AUTH_URL regression", () => {
+  /**
+   * Better Auth implicitly trusts the origin of its `baseURL` option
+   * (dist/context/helpers.mjs getTrustedOrigins() pushes it into the
+   * effective allowlist before any trustedOrigins entry), so a production
+   * environment that still carries the retired https://kaqj-robo.vercel.app
+   * domain in BETTER_AUTH_URL must be dropped at resolveBaseURL — a clean
+   * array alone would not untrust it. These tests anchor that guarantee.
+   */
+
+  it("RETIRED_ORIGINS contains exactly the pre-rename KAQJ domain", () => {
+    expect(RETIRED_ORIGINS).toEqual(["https://kaqj-robo.vercel.app"]);
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app")).toBe(true);
+  });
+
+  it("resolveBaseURL skips a stale BETTER_AUTH_URL pointing at the retired domain (falls through to VERCEL_URL)", () => {
+    expect(
+      resolveBaseURL(
+        env({
+          BETTER_AUTH_URL: "https://kaqj-robo.vercel.app",
+          VERCEL_URL: "oofrobot-git-fix.vercel.app",
+        }),
+      ),
+    ).toBe("https://oofrobot-git-fix.vercel.app");
+  });
+
+  it("resolveBaseURL never returns localhost as baseURL in a production build when the env still points at the retired domain", () => {
+    /* Better Auth would implicitly trust whatever baseURL is handed over, so
+     * the production fallback is the canonical production origin — never a
+     * localhost trust anchor. */
+    expect(
+      resolveBaseURL(
+        env({
+          BETTER_AUTH_URL: "https://kaqj-robo.vercel.app",
+          NODE_ENV: "production",
+        }),
+      ),
+    ).toBe("https://oofrobot.vercel.app");
+  });
+
+  it("resolveBaseURL keeps the localhost fallback outside production builds", () => {
+    expect(
+      resolveBaseURL(
+        env({
+          BETTER_AUTH_URL: "https://kaqj-robo.vercel.app",
+          NODE_ENV: "development",
+        }),
+      ),
+    ).toBe("http://localhost:3000");
+  });
+
+  it("the retired domain is matched exactly: trailing slashes and case cannot smuggle it back in", () => {
+    expect(
+      resolveBaseURL(
+        env({
+          BETTER_AUTH_URL: "https://kaqj-robo.vercel.app/",
+          VERCEL_URL: "preview-oofrobot.vercel.app",
+        }),
+      ),
+    ).toBe("https://preview-oofrobot.vercel.app");
+    expect(isRetiredOrigin("HTTPS://KAQJ-ROBO.VERCEL.APP")).toBe(true);
+    /* Similar-looking origins must NOT be denied: exact match only. */
+    expect(isRetiredOrigin("https://kaqj-robo.vercel.app.evil.example")).toBe(false);
+    expect(isRetiredOrigin("https://oofrobot.vercel.app")).toBe(false);
+  });
+
+  it("buildTrustedOrigins drops the retired domain even when handed in as baseURL directly", () => {
+    const origins = buildTrustedOrigins(
+      "https://kaqj-robo.vercel.app",
+      env({ NODE_ENV: "production" }),
+    );
+    expect(origins).toEqual(["https://oofrobot.vercel.app"]);
+    expect(origins).not.toContain("https://kaqj-robo.vercel.app");
+  });
+
+  it("buildTrustedOrigins keeps legitimate Vercel preview origins while dropping the retired one", () => {
+    const origins = buildTrustedOrigins(
+      "https://oofrobot-git-fix.vercel.app",
+      env({ NODE_ENV: "production" }),
+    );
+    expect(origins).toContain("https://oofrobot-git-fix.vercel.app");
+    expect(origins).toContain("https://oofrobot.vercel.app");
+    expect(origins).not.toContain("https://kaqj-robo.vercel.app");
+    expect(origins).toHaveLength(2);
   });
 });

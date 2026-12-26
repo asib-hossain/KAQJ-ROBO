@@ -88,8 +88,12 @@ async function hashEmailOtp(otp: string): Promise<string> {
  * unit-testable module lib/auth/origins.ts. The production origin used to
  * be hardcoded here as https://kaqj-robo.vercel.app; that domain was retired
  * with the OOFROBOT rename (2026-12-26) and is deliberately no longer
- * trusted, while the new https://oofrobot.vercel.app origin is now always
- * trusted explicitly (see buildTrustedOrigins). */
+ * trusted — not even when a stale BETTER_AUTH_URL/VERCEL_URL still carries
+ * it: resolveBaseURL skips retired origins before they can become the
+ * baseURL (Better Auth would otherwise trust that origin implicitly), and
+ * buildTrustedOrigins filters them again as defense in depth. The new
+ * https://oofrobot.vercel.app origin is always trusted explicitly
+ * (see buildTrustedOrigins). */
 
 /**
  * True when a Better Auth verification token belongs to the email-change
